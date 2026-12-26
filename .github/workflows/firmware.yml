@@ -1,0 +1,71 @@
+name: Firmware
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Run host tests
+        run: |
+          cmake -S tests -B build-tests
+          cmake --build build-tests --parallel
+          ctest --test-dir build-tests --output-on-failure
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+
+      - name: Run converter tests
+        env:
+          ROUTER_STATS_FIXTURE: ${{ github.workspace }}/build-tests/router-statistics.bin
+        run: |
+          npm --prefix zigbee2mqtt ci --ignore-scripts
+          npm --prefix zigbee2mqtt test
+
+      - name: Build ESP32-C6 firmware
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v6.0
+          target: esp32c6
+          command: idf.py build && idf.py merge-bin -o sen6x-zigbee-esp32c6.factory.bin
+
+      - name: Package firmware and source
+        run: |
+          cp build/sen6x_zigbee.bin build/sen6x-zigbee-esp32c6.app.bin
+          cp zigbee2mqtt/sen6x.mjs build/sen6x.mjs
+          cp LICENSE LICENSE-EXCEPTION sdkconfig build/
+          cp esp-zigbee-sdk/LICENSE build/ESPRESSIF-LICENSE
+          git archive --format=tar.gz --output=build/sen6x-source.tar.gz HEAD
+          printf 'ESP-IDF: https://github.com/espressif/esp-idf/tree/v6.0\nESP-Zigbee-SDK: https://github.com/espressif/esp-zigbee-sdk/tree/%s\n' "$(git -C esp-zigbee-sdk rev-parse HEAD)" > build/SOURCE.txt
+
+      - name: Upload firmware
+        uses: actions/upload-artifact@v6
+        with:
+          name: sen6x-zigbee-esp32c6
+          path: |
+            build/sen6x-zigbee-esp32c6.factory.bin
+            build/sen6x-zigbee-esp32c6.app.bin
+            build/sen6x.mjs
+            build/sen6x-source.tar.gz
+            build/SOURCE.txt
+            build/LICENSE
+            build/LICENSE-EXCEPTION
+            build/ESPRESSIF-LICENSE
+            build/sdkconfig
+          if-no-files-found: error
+          retention-days: 30

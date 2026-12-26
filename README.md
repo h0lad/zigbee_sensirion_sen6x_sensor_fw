@@ -1,0 +1,95 @@
+# Sensirion SEN6x Zigbee Router
+
+ESP32-C6 + ESP-IDF 6.0 + esp-zigbee-sdk 
+
+[Printable case](https://github.com/h0lad/3D-Printable-case-for-Sensirion-Sensors)
+
+## Wiring
+
+| SEN6x | ESP32-C6 |
+| --- | --- |
+| 1 · VDD | 3.3 V |
+| 2 · GND | GND |
+| 3 · SDA | D10 / GPIO18 |
+| 4 · SCL | D9 / GPIO20 |
+
+
+Important:
+
+- Allow 350 mA for sensor peaks plus the ESP32 load. 
+- Pull SDA and SCL up to 3.3 V.
+- Normally open button between D7/GPIO17 and D8/GPIO19. Press to pair or retry. 
+
+Hold 5 s for factory reset.
+
+## Build and flash
+
+```sh
+git submodule update --init --recursive
+idf.py set-target esp32c6
+idf.py build
+idf.py -p /dev/ttyACM0 flash monitor
+```
+
+## Zigbee2MQTT
+
+1. Copy [sen6x.mjs](zigbee2mqtt/sen6x.mjs) to `external_converters/`.
+2. For Zigbee2MQTT 2.11+ -> set `advanced.enable_external_js` to `true` in `configuration.yaml`.
+3. Restart Zigbee2MQTT -> Permit Join -> power on the board.
+
+
+### Particle counts
+
+Non-overlapping bands in particles/cm³ from [SEN6x command 0x0316](https://sensirion.com/media/documents/FAFC548D/6AC50BC5/PS_DS_SEN6x.pdf#page=36).
+
+| Diameter (µm) | Property | Endpoint |
+| --- | --- | --- |
+| 0.3–0.5 | `particles_03_05` | 8 |
+| 0.5–1 | `particles_05_1` | 9 |
+| 1–2.5 | `particles_1_25` | 10 |
+| 2.5–4 | `particles_25_4` | 11 |
+| 4–10 | `particles_4_10` | 12 |
+
+### Settings and diagnostics
+
+| Property | Meaning |
+| --- | --- |
+| `report_interval` | Minimum reporting interval of 5–3600 s, default 30 s |
+| `auto_clean_interval` | 1–254 days of continuous measurement, 0 disables |
+| `manual_clean` | Send `START` while ready. Measurements pause for 10 s. |
+| `sensor_serial`, `sensor_firmware` | Module identity |
+| `sensor_status`, `particle_status` | Sensor state and particle data quality |
+| `fan_speed_warning`, `sensor_errors` | Current fan warning and latched faults |
+
+## USB console
+
+Close `idf.py monitor` first. Serial terminal settings are 115200 baud, 8N1, no flow control.
+
+```sh
+python3 -m pip install pyserial==3.5
+python3 tools/sen6x_cli.py ports
+python3 tools/sen6x_cli.py check
+python3 tools/sen6x_cli.py -p /dev/ttyACM0 shell
+python3 tools/sen6x_cli.py --count 30 --interval 2 watch read > samples.jsonl
+```
+
+| Task | Shell commands |
+| --- | --- |
+| Inspect | `help`, `ping`, `info`, `read`, `mass`, `router`, `settings` |
+| Configure | `set report_interval 60`, `set auto_clean_interval 7` |
+| Control | `clean`, `publish`, `pair` |
+
+After changing `report_interval` over USB, reconfigure the device in Zigbee2MQTT.
+
+## Zigbee OTA
+
+**Prefer USB. A failed OTA update can leave the node unreachable.**
+
+Add to Zigbee2MQTT’s `configuration.yaml`, then restart -> OTA -> Check -> Update
+
+```yaml
+ota:
+  zigbee_ota_override_index_location: https://github.com/h0lad/zigbee_sensirion_sen6x_router_sensor/releases/latest/download/index.json
+```
+
+[AGPLv3](LICENSE) with [Espressif SDK linking exception](LICENSE-EXCEPTION)

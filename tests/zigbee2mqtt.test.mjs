@@ -1,0 +1,166 @@
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import {pathToFileURL} from 'node:url';
+import test from 'node:test';
+import {readFileSync} from 'node:fs';
+
+const converterUrl = process.env.SEN6X_CONVERTER_PATH
+    ? pathToFileURL(process.env.SEN6X_CONVERTER_PATH)
+    : new URL('../zigbee2mqtt/sen6x.mjs', import.meta.url);
+const {default: definitions} = await import(converterUrl);
+const require = createRequire(converterUrl);
+const {prepareDefinition} = require('zigbee-herdsman-converters');
+const {Zcl} = require('zigbee-herdsman');
+
+test('Zigbee2MQTT accepts every external definition', () => {
+    for (const definition of definitions) {
+        const prepared = prepareDefinition({...definition, externalConverterName: 'sen6x.mjs'});
+        assert.equal(prepared.model, definition.model);
+        assert.equal(prepared.exposes.length, definition.exposes.length);
+    }
+});
+
+function receive(definition, cluster, value, endpoint = 1) {
+    const converter = definition.fromZigbee.find((entry) => entry.cluster === cluster);
+    return converter.convert(definition, {data: value, endpoint: {ID: endpoint}});
+}
+
+test('all sensor variants expose their available measurements', () => {
+    const properties = {
+        SEN62: ['temperature', 'humidity', 'pm25', 'pm1', 'pm4', 'pm10'],
+        SEN63C: ['temperature', 'humidity', 'pm25', 'co2', 'pm1', 'pm4', 'pm10'],
+        SEN65: ['temperature', 'humidity', 'pm25', 'pm1', 'pm4', 'pm10', 'voc_index', 'nox_index'],
+        SEN66: ['temperature', 'humidity', 'pm25', 'co2', 'pm1', 'pm4', 'pm10', 'voc_index', 'nox_index'],
+        SEN68: ['temperature', 'humidity', 'pm25', 'pm1', 'pm4', 'pm10', 'voc_index', 'nox_index', 'formaldehyde'],
+        SEN69C: ['temperature', 'humidity', 'pm25', 'co2', 'pm1', 'pm4', 'pm10', 'voc_index', 'nox_index', 'formaldehyde'],
+        SEN6x: ['temperature', 'humidity', 'pm25', 'co2', 'pm1', 'pm4', 'pm10', 'voc_index', 'nox_index', 'formaldehyde', 'sensor_model', 'sensor_status'],
+    };
+    assert.equal(definitions.length, 7);
+    for (const definition of definitions) {
+        assert.deepEqual(definition.zigbeeModel, [definition.model]);
+        assert.deepEqual(definition.exposes.filter((entry) => entry.category !== 'diagnostic').map((entry) => entry.property), properties[definition.model.replace('-Router', '')]);
+    }
+});
+
+test('ZCL values are converted to physical units and invalid values clear stale state', () => {
+    const definition = definitions.find((entry) => entry.model === 'SEN69C-Router');
+    assert.deepEqual(receive(definition, 'msTemperatureMeasurement', {measuredValue: -525}), {temperature: -5.25});
+    assert.deepEqual(receive(definition, 'msRelativeHumidity', {measuredValue: 4567}), {humidity: 45.67});
+    assert.deepEqual(receive(definition, 'pm25Measurement', {measuredValue: 12.3}), {pm25: 12.3});
+    assert.deepEqual(receive(definition, 'msCO2', {measuredValue: 0.001234}), {co2: 1234});
+    assert.deepEqual(receive(definition, 'genAnalogInput', {presentValue: 123.4}, 5), {voc_index: 123.4});
+    assert.deepEqual(receive(definition, 'genAnalogInput', {presentValue: 9.9}, 7), {formaldehyde: 9.9});
+    assert.deepEqual(receive(definition, 'msTemperatureMeasurement', {measuredValue: -32768}), {temperature: null});
+    assert.deepEqual(receive(definition, 'msRelativeHumidity', {measuredValue: 65535}), {humidity: null});
+    assert.deepEqual(receive(definition, 'msCO2', {measuredValue: NaN}), {co2: null});
+    assert.deepEqual(receive(definition, 'genAnalogInput', {presentValue: NaN}, 6), {nox_index: null});
+    assert.equal(receive(definition, 'genAnalogInput', {presentValue: 12}, 99), undefined);
+    assert.equal(receive(definition, 'msCO2', {}), undefined);
+});
+
+test('configure binds every supported cluster and requests correctly scaled reporting', async () => {
+    for (const definition of definitions) {
+        const bindings = [];
+        const reports = [];
+        const reads = [];
+        const coordinator = {ID: 1};
+        let saved = false;
+        const customClusters = {};
+        const device = {
+            addCustomCluster: (name, cluster) => { customClusters[name] = cluster; },
+            getEndpoint: (id) => ({
+                ID: id,
+                bind: async (cluster, target) => {
+                    assert.equal(target, coordinator);
+                    bindings.push({id, cluster});
+                },
+                configureReporting: async (cluster, config) => {
+                    const descriptor = Zcl.Utils.getCluster(cluster, undefined, customClusters);
+                    for (const item of config) {
+                        assert.ok(descriptor.attributes[item.attribute]);
+                    }
+                    reports.push({id, cluster, config});
+                },
+                read: async (cluster, attributes) => reads.push({id, cluster, attributes}),
+            }),
+            save: async () => { saved = true; },
+        };
+        await definition.configure(device, coordinator);
+        assert.equal(saved, true);
+        assert.equal(device.powerSource, 'DC Source');
+        const universal = definition.model === 'SEN6x-Router';
+        assert.equal(bindings.length, universal ? 11 : definition.exposes.length);
+        assert.equal(reports.reduce((count, report) => count + report.config.length, 0), universal ? 13 : definition.exposes.length);
+        for (const report of reports) {
+            if (report.cluster === 'sen6xSensor') {
+                assert.equal(report.config[0].minimumReportInterval, 0);
+                assert.equal(report.config[0].maximumReportInterval, 60);
+                const statistics = report.config.find((entry) => entry.attribute === 'routerStatistics');
+                assert.equal(statistics.minimumReportInterval, 30);
+                assert.equal(statistics.maximumReportInterval, 300);
+                continue;
+            }
+            assert.equal(report.config[0].minimumReportInterval, 30);
+            assert.equal(report.config[0].maximumReportInterval, 300);
+            if (report.cluster === 'msCO2') {
+                assert.equal(report.config[0].reportableChange, 0.00005);
+            }
+        }
+        for (const property of definition.toZigbee[0].key) {
+            await definition.toZigbee[0].convertGet(null, property, {device});
+        }
+        assert.equal(reads.length, universal ? definition.exposes.length + 11 : definition.exposes.length * 2);
+    }
+});
+
+test('sensor absence, warm-up, unsupported hardware and errors clear all measurements', () => {
+    const definition = definitions.find((entry) => entry.model === 'SEN6x-Router');
+    const measurementProperties = definition.exposes.filter((entry) => entry.category !== 'diagnostic').map((entry) => entry.property).filter((property) => !property.startsWith('sensor_'));
+    const models = ['SEN62', 'SEN63C', 'SEN65', 'SEN66', 'SEN68', 'SEN69C'];
+    for (let model = 0; model < models.length; model++) {
+        assert.deepEqual(receive(definition, 'sen6xSensor', {sensorModel: model}), {sensor_model: models[model]});
+    }
+    assert.deepEqual(receive(definition, 'sen6xSensor', {sensorModel: 255}), {sensor_model: null});
+    assert.deepEqual(receive(definition, 'sen6xSensor', {sensorState: 2}), {sensor_status: 'ready'});
+    for (const state of [0, 1, 3, 4, 99]) {
+        const result = receive(definition, 'sen6xSensor', {sensorState: state});
+        assert.equal(result.sensor_status, ['absent', 'starting', 'ready', 'unsupported', 'error'][state] ?? 'error');
+        for (const property of measurementProperties) {
+            assert.equal(result[property], null);
+        }
+    }
+});
+
+
+test('router statistics preserve firmware units, counter rollover, and signed transmit power', () => {
+    const definition = definitions.find((entry) => entry.model === 'SEN6x-Router');
+    const expected = {
+        network_state: 'online', reset_reason: 'brownout', zigbee_channel: 20, tx_power: -3,
+        router_children: 4, router_neighbors: 258, router_routes: 513, uptime: 0x12345678,
+        heap_free: 123456, heap_minimum: 100000, relayed_packets: 65540, tx_retries: 42,
+        tx_failures: 3, route_discoveries: 7, buffer_failures: 2, commissioning_attempts: 5,
+        child_capacity: 10, last_network_status: null,
+    };
+    const data = process.env.ROUTER_STATS_FIXTURE ? readFileSync(process.env.ROUTER_STATS_FIXTURE) : Buffer.from([
+        1, 1, 9, 20, 253, 4, 2, 1, 1, 2, 0x78, 0x56, 0x34, 0x12,
+        0x40, 0xe2, 1, 0, 0xa0, 0x86, 1, 0, 4, 0, 1, 0,
+        42, 0, 0, 0, 3, 0, 0, 0, 7, 0, 0, 0, 2, 0, 0, 0, 5, 0, 0, 0, 10, 255,
+    ]);
+    assert.deepEqual(receive(definition, 'sen6xSensor', {routerStatistics: data}), expected);
+    assert.deepEqual(receive(definition, 'sen6xSensor', {routerStatistics: [...data]}), expected);
+    const withMissingSensor = receive(definition, 'sen6xSensor', {sensorState: 0, routerStatistics: data});
+    assert.equal(withMissingSensor.sensor_status, 'absent');
+    assert.equal(withMissingSensor.temperature, null);
+    assert.equal(withMissingSensor.relayed_packets, 65540);
+    for (const invalid of [null, 42, 'invalid', data.subarray(0, 47), Buffer.alloc(48)]) {
+        assert.deepEqual(receive(definition, 'sen6xSensor', {routerStatistics: invalid}), {});
+    }
+    const unavailable = Buffer.from(data);
+    unavailable[1] = 99;
+    unavailable[2] = 99;
+    unavailable[3] = 0;
+    const result = receive(definition, 'sen6xSensor', {routerStatistics: unavailable});
+    assert.equal(result.network_state, 'unknown');
+    assert.equal(result.reset_reason, 'unknown');
+    assert.equal(result.zigbee_channel, null);
+});
