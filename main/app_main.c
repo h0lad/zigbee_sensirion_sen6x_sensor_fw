@@ -8,6 +8,7 @@
 #include "pairing_button.h"
 #include "sen6x_monitor.h"
 #include "zigbee_router.h"
+#include "zigbee_ota.h"
 
 static const char *TAG = "sen6x_router";
 
@@ -66,6 +67,9 @@ static void sensor_task(void *arg)
 
     vTaskDelay(pdMS_TO_TICKS(2000));
     while (true) {
+        if (zigbee_router_is_ready()) {
+            zigbee_ota_confirm_running();
+        }
         esp_err_t err = ESP_OK;
         if (sensor == NULL) {
             err = sen6x_create(&config, &sensor);
@@ -95,6 +99,7 @@ static void sensor_task(void *arg)
 
 void app_main(void)
 {
+    ESP_ERROR_CHECK(zigbee_ota_init());
     ESP_ERROR_CHECK(board_init());
     ESP_ERROR_CHECK(nvs_flash_init());
     ESP_ERROR_CHECK(zigbee_router_start());

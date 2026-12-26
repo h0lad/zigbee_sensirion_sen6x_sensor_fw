@@ -17,6 +17,8 @@ test('Zigbee2MQTT accepts every external definition', () => {
         const prepared = prepareDefinition({...definition, externalConverterName: 'sen6x.mjs'});
         assert.equal(prepared.model, definition.model);
         assert.equal(prepared.exposes.length, definition.exposes.length);
+        assert.deepEqual(prepared.ota, definition.model === 'SEN6x-Router'
+            ? {manufacturerName: 'DIY-SEN6', modelId: 'SEN6x-Router'} : undefined);
     }
 });
 
