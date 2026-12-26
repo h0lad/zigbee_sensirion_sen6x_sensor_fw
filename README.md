@@ -30,41 +30,34 @@ idf.py build
 idf.py -p /dev/ttyACM0 flash monitor
 ```
 
-Prebuilt firmware: **Actions -> Firmware -> sen6x-zigbee-esp32c6**.
+Prebuilt firmware: **Actions → Firmware → sen6x-zigbee-esp32c6-TAG-HASH**.
+
+GitLab release: **Build → Pipelines → New pipeline** → select tag `v1.4.0` or `1.4.0` → **New pipeline**. Download the ZIP from **Releases**.
 
 | Image | Flash offset | Pairing |
 | --- | --- | --- |
 | `*.factory.bin` | `0x0` | Cleared |
 | `*.app.bin` | `0x20000` | Preserved |
 
-## Zigbee OTA
-
-Existing firmware needs **one USB flash** for the new bootloader and two-slot partition table. `idf.py flash` preserves pairing; the merged `*.factory.bin` clears it. An app-only flash cannot enable OTA.
-
-Copy the updated converter and re-interview existing devices. Add to Zigbee2MQTT's `configuration.yaml`:
-
-```yaml
-ota:
-  zigbee_ota_override_index_location: https://github.com/h0lad/zigbee_sensirion_sen6x_router_sensor/releases/latest/download/index.json
-```
-
-Restart Zigbee2MQTT, then use **OTA → Check → Update**. Updates preserve pairing and roll back if startup fails. Checks run daily; installation requires approval in Zigbee2MQTT.
-
-CI includes `*.ota` and `index.json`. For local builds: `python3 tools/build_ota.py`, then upload the `.ota` through Zigbee2MQTT. Use OTA for subsequent updates; raw app flashing at `0x20000` may target the inactive slot.
-
-Release: increment the CMake project version, push a matching `vMAJOR.MINOR.PATCH` tag. CI publishes the firmware, converter, source and OTA index to GitHub Releases. Version components: `0..255`.
-
 ## Zigbee2MQTT
 
 1. Copy [sen6x.mjs](zigbee2mqtt/sen6x.mjs) to Zigbee2MQTT's `external_converters/`.
-2. For Zigbee2MQTT >=2.11: merge into `configuration.yaml`:
+2. Merge into `configuration.yaml`. For GitLab, use the OTA index URL from the release notes.
 
    ```yaml
    advanced:
      enable_external_js: true
+   ota:
+     zigbee_ota_override_index_location: https://github.com/h0lad/zigbee_sensirion_sen6x_router_sensor/releases/latest/download/index.json
    ```
 
-3. Restart Zigbee2MQT ->  enable **Permit join** and power the board. 
+3. Restart Zigbee2MQTT, enable **Permit join** and power the board.
+
+## Zigbee OTA
+
+Pre-OTA firmware: run `idf.py flash` once over USB to preserve pairing, then re-interview.
+
+**OTA → Check → Update**. After OTA, `0x20000` may be inactive.
 
 ## Controls
 

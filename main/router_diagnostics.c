@@ -1,4 +1,4 @@
-#include "esp_check.h"
+#include "zigbee_common.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "ezbee/diag.h"
@@ -6,9 +6,6 @@
 
 #include "router_diagnostics.h"
 #include "router_health.h"
-
-#define SENSOR_ENDPOINT 1
-#define SENSOR_STATUS_CLUSTER 0xfc00
 
 static const char *TAG = "router_diagnostics";
 static router_counter_t s_relayed;
@@ -25,9 +22,8 @@ void router_diagnostics_add_attributes(ezb_zcl_cluster_desc_t cluster)
     };
     uint8_t data[ROUTER_STATISTICS_SIZE + 1];
     router_statistics_encode(&statistics, data);
-    ESP_ERROR_CHECK(esp_zigbee_err_to_esp(ezb_zcl_custom_cluster_desc_add_attr(
-                                              cluster, ROUTER_STATISTICS_ATTRIBUTE, EZB_ZCL_ATTR_TYPE_OCTSTR,
-                                              EZB_ZCL_ATTR_ACCESS_READ | EZB_ZCL_ATTR_ACCESS_REPORTING, data)));
+    check_zigbee(ezb_zcl_custom_cluster_desc_add_attr(cluster, ROUTER_STATISTICS_ATTRIBUTE, EZB_ZCL_ATTR_TYPE_OCTSTR,
+                                                      EZB_ZCL_ATTR_ACCESS_READ | EZB_ZCL_ATTR_ACCESS_REPORTING, data));
 }
 
 void router_diagnostics_update(router_network_state_t state, uint32_t attempts, uint8_t last_status)
@@ -73,21 +69,5 @@ void router_diagnostics_update(router_network_state_t state, uint32_t attempts, 
     if (status != EZB_ZCL_STATUS_SUCCESS) {
         ESP_LOGW(TAG, "Router statistics update failed: 0x%x", status);
         return;
-    }
-    if (ezb_bdb_dev_joined()) {
-        const ezb_zcl_report_attr_cmd_t report = {
-            .cmd_ctrl = {
-                .dst_addr.addr_mode = EZB_ADDR_MODE_NONE,
-                .src_ep = SENSOR_ENDPOINT,
-                .cluster_id = SENSOR_STATUS_CLUSTER,
-                .fc.direction = EZB_ZCL_CMD_DIRECTION_TO_CLI,
-                .fc.dis_default_rsp = true,
-            },
-            .payload.attr_id = ROUTER_STATISTICS_ATTRIBUTE,
-        };
-        ezb_err_t err = ezb_zcl_report_attr_cmd_req(&report);
-        if (err != EZB_ERR_NONE) {
-            ESP_LOGD(TAG, "Router statistics report deferred: 0x%x", err);
-        }
     }
 }

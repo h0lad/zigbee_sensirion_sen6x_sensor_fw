@@ -105,9 +105,9 @@ bool sen6x_decode_sample(sen6x_model_t model, const uint16_t *words, size_t coun
         sample->values[SEN6X_FORMALDEHYDE] = decode_unsigned(words[index++], 10.0f);
     }
     if (info->has_co2) {
-        sample->values[SEN6X_CO2] = model == SEN6X_MODEL_66
-                                    ? decode_unsigned(words[index], 1.0f)
-                                    : decode_signed(words[index], 1.0f);
+        uint16_t co2 = words[index];
+        sample->values[SEN6X_CO2] = model == SEN6X_MODEL_66 || co2 < INT16_MAX
+                                    ? decode_unsigned(co2, 1.0f) : NAN;
     }
     return true;
 }

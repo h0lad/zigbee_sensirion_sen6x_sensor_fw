@@ -67,6 +67,12 @@ static void test_models(void)
             words[8] = UINT16_MAX;
         }
         assert(sen6x_decode_sample(model, words, info->word_count, &sample));
+        if (info->has_co2) {
+            assert(isnan(sample.values[SEN6X_CO2]));
+            words[info->word_count - 1] = UINT16_MAX;
+            assert(sen6x_decode_sample(model, words, info->word_count, &sample));
+            assert(isnan(sample.values[SEN6X_CO2]));
+        }
         for (unsigned i = 0; i < SEN6X_VALUE_COUNT; i++) {
             assert(isnan(sample.values[i]));
         }

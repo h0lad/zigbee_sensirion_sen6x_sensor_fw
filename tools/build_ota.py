@@ -28,7 +28,7 @@ def descriptor_text(application, start):
     return value.split(b"\0", 1)[0].decode("ascii")
 
 
-def build_image(application, version):
+def build_image(application, version, firmware_id):
     config = identity()
     if len(application) < 288 or len(application) > config["OTA_SLOT_SIZE"]:
         raise ValueError("Application does not fit the OTA slot")
@@ -38,28 +38,39 @@ def build_image(application, version):
         raise ValueError("Application descriptor missing")
     if descriptor_text(application, 48) != version or descriptor_text(application, 80) != "sen6x_zigbee":
         raise ValueError("Application identity/version differs from build metadata")
+    if application[23] != 1 or hashlib.sha256(application[:-32]).digest() != application[-32:]:
+        raise ValueError("ESP application SHA-256 missing or incorrect")
     file_version = encode_version(version)
+    if not re.fullmatch(rf"v?{re.escape(version)}-[0-9a-f]{{8}}", firmware_id) or firmware_id.encode() not in application:
+        raise ValueError("Firmware ID missing or inconsistent with application")
     header = struct.pack(
         "<I5HIH32sI2H",
         0x0BEEF11E, 0x0100, 60, 4,
         config["OTA_MANUFACTURER_CODE"], config["OTA_IMAGE_TYPE"], file_version, 2,
-        b"SEN6x-Router ESP32-C6", len(application) + 66,
+        f"SEN6x {firmware_id}".encode(), len(application) + 66,
         config["OTA_HARDWARE_VERSION"], config["OTA_HARDWARE_VERSION"],
     )
     return header + struct.pack("<HI", 0, len(application)) + application
 
 
-def package(build_dir, output_dir, url=None, release_tag=None):
+def package(build_dir, output_dir, url=None, release_tag=None, commit=None, factory=None):
     description = json.loads((build_dir / "project_description.json").read_text())
     version = description["project_version"]
     if description["target"] != "esp32c6" or description["project_name"] != "sen6x_zigbee":
         raise ValueError("Expected a SEN6x ESP32-C6 build")
-    if release_tag is not None and release_tag != f"v{version}":
-        raise ValueError("Release tag must match the CMake project version")
+    firmware_id = (build_dir / "firmware_id.txt").read_text().strip()
+    tag, _, revision = firmware_id.rpartition("-")
+    if release_tag is not None and tag != release_tag:
+        raise ValueError("Release tag differs from firmware")
+    if commit is not None and revision != commit[:8]:
+        raise ValueError("Commit differs from firmware")
     application = (build_dir / "sen6x_zigbee.bin").read_bytes()
-    image = build_image(application, version)
+    image = build_image(application, version, firmware_id)
     config = identity()
-    filename = "sen6x-zigbee-esp32c6.ota"
+    stem = f"sen6x-zigbee-esp32c6-{firmware_id}"
+    filename = f"{stem}.ota"
+    if url and url.endswith("/"):
+        url += filename
     index = [{
         "manufacturerCode": config["OTA_MANUFACTURER_CODE"],
         "imageType": config["OTA_IMAGE_TYPE"],
@@ -74,6 +85,12 @@ def package(build_dir, output_dir, url=None, release_tag=None):
         "sha512": hashlib.sha512(image).hexdigest(),
     }]
     output_dir.mkdir(parents=True, exist_ok=True)
+    if factory:
+        merged = factory.read_bytes()
+        if merged[0x20000:] != application:
+            raise ValueError("Factory image differs from OTA application")
+        (output_dir / f"{stem}.factory.bin").write_bytes(merged)
+        (output_dir / f"{stem}.app.bin").write_bytes(application)
     (output_dir / filename).write_bytes(image)
     (output_dir / "index.json").write_text(json.dumps(index, indent=2) + "\n")
     return index[0]
@@ -85,8 +102,10 @@ def main():
     parser.add_argument("--output-dir", type=Path, default=Path("build"))
     parser.add_argument("--url")
     parser.add_argument("--release-tag")
+    parser.add_argument("--commit")
+    parser.add_argument("--factory", type=Path)
     arguments = parser.parse_args()
-    result = package(arguments.build_dir, arguments.output_dir, arguments.url, arguments.release_tag)
+    result = package(arguments.build_dir, arguments.output_dir, arguments.url, arguments.release_tag, arguments.commit, arguments.factory)
     print(f"{result['fileName']}: {result['fileSize']} bytes, version 0x{result['fileVersion']:08x}")
 
 

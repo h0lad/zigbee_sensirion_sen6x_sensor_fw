@@ -18,6 +18,10 @@ const [metadata] = JSON.parse(readFileSync(indexPath, 'utf8'));
 
 test('Zigbee2MQTT parses the generated firmware container and ESP application', () => {
     const image = parseOtaImage(raw);
+    const build = image.header.otaHeaderString.replace(/\0+$/, '').slice('SEN6x '.length);
+    assert.match(build, /^v?\d+\.\d+\.\d+-[0-9a-f]{8}$/);
+    assert.equal(metadata.fileName, `sen6x-zigbee-esp32c6-${build}.ota`);
+    assert.ok(metadata.url.endsWith(metadata.fileName));
     assert.equal(image.header.manufacturerCode, 0xfff1);
     assert.equal(image.header.imageType, 0x0661);
     assert.equal(image.header.fileVersion, metadata.fileVersion);
@@ -32,6 +36,7 @@ test('Zigbee2MQTT parses the generated firmware container and ESP application', 
     assert.equal(application.data.readUInt16LE(12), 13);
     assert.equal(application.data.readUInt32LE(32), 0xabcd5432);
     assert.equal(application.data.subarray(80, 112).toString().split('\0')[0], 'sen6x_zigbee');
+    assert.ok(application.data.includes(Buffer.from(build)));
     const version = application.data.subarray(48, 80).toString().split('\0')[0].split('.').map(Number);
     assert.equal((version[0] * 2 ** 24 + version[1] * 2 ** 16 + version[2] * 2 ** 8), metadata.fileVersion);
 });

@@ -5,12 +5,14 @@
 #include "esp_ota_ops.h"
 #include "esp_timer.h"
 #include "esp_zigbee.h"
+#include "ezbee/aps.h"
 #include "ezbee/zcl/cluster/ota_upgrade.h"
 
 #include "firmware_version.h"
 #include "ota_image.h"
 #include "zigbee_ota.h"
 
+#define COORDINATOR 0x00124b0012345678ULL
 #define NEXT_VERSION 0x01040000
 #define PAYLOAD_SIZE 512
 #define FILE_SIZE (OTA_PREFIX_SIZE + PAYLOAD_SIZE)
@@ -42,6 +44,11 @@ static unsigned s_restart_count;
 static unsigned s_query_count;
 static unsigned s_fail_stage;
 static bool s_partition_missing;
+
+void ezb_aps_get_trust_center_address(ezb_extaddr_t *address)
+{
+    address->u64 = COORDINATOR;
+}
 
 esp_err_t esp_zigbee_err_to_esp(ezb_err_t error)
 {
@@ -269,8 +276,28 @@ static void progress(ezb_zcl_ota_upgrade_client_progress_message_t *message, boo
     assert(message->out.result == (success ? EZB_ZCL_STATUS_SUCCESS : EZB_ZCL_STATUS_ABORT));
 }
 
+static void offer(uint64_t server, bool success)
+{
+    ezb_zcl_ota_upgrade_query_next_image_rsp_message_t query = {
+        .in.image = {
+            .status = EZB_ZCL_OTA_UPGRADE_STATUS_CODE_SUCCESS,
+            .server_address.u64 = server,
+            .ep_id = 1,
+            .manuf_code = OTA_MANUFACTURER_CODE,
+            .image_type = OTA_IMAGE_TYPE,
+            .file_version = NEXT_VERSION,
+            .size = FILE_SIZE,
+        },
+    };
+    s_handler(EZB_ZCL_CORE_OTA_UPGRADE_QUERY_NEXT_IMAGE_RSP_CB_ID, &query);
+    assert(query.out.result == (success ? EZB_ZCL_STATUS_SUCCESS : EZB_ZCL_STATUS_ABORT));
+}
+
 static void start(bool success)
 {
+    if (success) {
+        offer(COORDINATOR, true);
+    }
     ezb_zcl_ota_upgrade_client_progress_message_t message = {
         .in.progress = EZB_ZCL_OTA_UPGRADE_PROGRESS_START,
         .in.start = {OTA_MANUFACTURER_CODE, OTA_IMAGE_TYPE, NEXT_VERSION, FILE_SIZE},
@@ -353,20 +380,16 @@ static void test_failure(unsigned stage)
 {
     initialize(false);
     s_fail_stage = stage;
-    start(stage != 1);
-    if (stage == 1) {
-        assert(s_abort_count == 0);
+    start(true);
+    download(stage > 2);
+    if (stage <= 2) {
+        assert(s_abort_count == (stage == 2 ? 1U : 0U));
     } else {
-        download(stage != 2);
-        if (stage == 2) {
-            assert(s_abort_count == 1);
-        } else {
-            check(stage != 3);
-            assert(s_end_count == 1 && s_abort_count == 0);
-            if (stage > 3) {
-                apply(true);
-                finish(false);
-            }
+        check(stage != 3);
+        assert(s_end_count == 1 && s_abort_count == 0);
+        if (stage > 3) {
+            apply(true);
+            finish(false);
         }
     }
     assert(s_boot == &s_running && s_restart_count == 0 && !s_timers[0].active);
@@ -385,6 +408,8 @@ static void test_rejections(void)
     ezb_zcl_ota_upgrade_query_next_image_rsp_message_t query = {
         .in.image = {
             .status = EZB_ZCL_OTA_UPGRADE_STATUS_CODE_SUCCESS,
+            .server_address.u64 = COORDINATOR,
+            .ep_id = 1,
             .manuf_code = OTA_MANUFACTURER_CODE,
             .image_type = OTA_IMAGE_TYPE,
             .file_version = FIRMWARE_FILE_VERSION,
@@ -415,12 +440,18 @@ static void test_rejections(void)
     s_handler(EZB_ZCL_CORE_OTA_UPGRADE_QUERY_NEXT_IMAGE_RSP_CB_ID, &query);
     assert(query.out.result == EZB_ZCL_STATUS_SUCCESS && s_begin_count == 0);
     s_partition_missing = true;
+    offer(COORDINATOR, false);
     start(false);
     assert(s_begin_count == 0);
     s_partition_missing = false;
     start(true);
     check(false);
-    assert(s_abort_count == 1);
+    assert(s_abort_count == 0 && s_begin_count == 0);
+    start(true);
+    s_file[0] ^= 1;
+    download(false);
+    s_file[0] ^= 1;
+    assert(s_begin_count == 0);
     start(true);
     download(true);
     strcpy(s_description.project_name, "wrong_project");
@@ -440,6 +471,7 @@ static void test_abort(void)
 {
     initialize(false);
     start(true);
+    download(true);
     abort_update();
     assert(s_abort_count == 1);
     start(true);
@@ -460,14 +492,17 @@ static void test_boot(bool healthy)
 {
     initialize(true);
     assert(s_timers[1].active && s_timers[1].delay == 120000000);
+    offer(COORDINATOR, false);
     if (healthy) {
         s_now = 59999999;
-        zigbee_ota_confirm_running();
+        zigbee_ota_poll(true, s_now);
         assert(s_valid_count == 0);
         s_now = 60000000;
-        zigbee_ota_confirm_running();
+        zigbee_ota_poll(false, s_now);
+        assert(s_valid_count == 0 && s_query_count == 0);
+        zigbee_ota_poll(true, s_now);
         assert(s_valid_count == 1 && !s_timers[1].active);
-        zigbee_ota_confirm_running();
+        zigbee_ota_poll(true, s_now);
         assert(s_valid_count == 1);
         s_timers[1].callback(NULL);
         assert(s_rollback_count == 0);
@@ -475,6 +510,35 @@ static void test_boot(bool healthy)
         s_timers[1].callback(NULL);
         assert(s_rollback_count == 1 && s_restart_count == 1 && s_valid_count == 0);
     }
+}
+
+static void test_timeout(void)
+{
+    initialize(false);
+    offer(COORDINATOR + 1, false);
+    start(false);
+    start(true);
+    download(true);
+    zigbee_ota_poll(false, 179999999);
+    assert(s_abort_count == 0);
+    zigbee_ota_poll(false, 180000000);
+    assert(s_abort_count == 1 && s_boot == &s_running);
+    zigbee_ota_poll(true, 240000000);
+    assert(s_query_count == 1);
+    s_now = 240000000;
+    start(true);
+    download(true);
+    check(true);
+    zigbee_ota_poll(true, 420000000);
+    apply(false);
+    assert(s_abort_count == 1 && s_boot == &s_running);
+    start(true);
+    download(true);
+    check(true);
+    apply(true);
+    finish(true);
+    zigbee_ota_poll(true, 660000000);
+    assert(s_boot == &s_target && s_timers[0].active);
 }
 
 static void test_queries(void)
@@ -487,8 +551,9 @@ static void test_queries(void)
     assert(s_query_count == 1);
     zigbee_ota_poll(true, 60000001);
     assert(s_query_count == 1);
+    s_now = 86460000000LL;
     start(true);
-    zigbee_ota_poll(true, 86460000000LL);
+    zigbee_ota_poll(true, s_now);
     assert(s_query_count == 1);
     abort_update();
     zigbee_ota_poll(true, 86460000000LL);
@@ -508,6 +573,8 @@ int main(int argc, char **argv)
         test_boot(true);
     } else if (strcmp(argv[1], "rollback") == 0) {
         test_boot(false);
+    } else if (strcmp(argv[1], "timeout") == 0) {
+        test_timeout();
     } else if (strcmp(argv[1], "queries") == 0) {
         test_queries();
     } else {

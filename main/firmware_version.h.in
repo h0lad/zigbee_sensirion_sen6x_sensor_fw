@@ -1,4 +1,5 @@
 #pragma once
 
-#define FIRMWARE_VERSION "@firmware_version@"
+#define FIRMWARE_VERSION "@firmware_id@"
+#define ZIGBEE_BUILD_ID "@zigbee_build_id@"
 #define FIRMWARE_FILE_VERSION @firmware_file_version@UL

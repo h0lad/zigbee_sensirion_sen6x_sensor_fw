@@ -2,8 +2,6 @@
 
 #include "esp_zigbee.h"
 
-#define ROUTER_STATISTICS_ATTRIBUTE 0x0010
-
 typedef enum {
     ROUTER_NETWORK_JOINING,
     ROUTER_NETWORK_ONLINE,

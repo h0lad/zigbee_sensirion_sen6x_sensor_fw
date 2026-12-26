@@ -120,9 +120,9 @@ test('sensor absence, warm-up, unsupported hardware and errors clear all measure
     const measurementProperties = definition.exposes.filter((entry) => entry.category !== 'diagnostic').map((entry) => entry.property).filter((property) => !property.startsWith('sensor_'));
     const models = ['SEN62', 'SEN63C', 'SEN65', 'SEN66', 'SEN68', 'SEN69C'];
     for (let model = 0; model < models.length; model++) {
-        assert.deepEqual(receive(definition, 'sen6xSensor', {sensorModel: model}), {sensor_model: models[model]});
+        assert.equal(receive(definition, 'sen6xSensor', {sensorModel: model}).sensor_model, models[model]);
     }
-    assert.deepEqual(receive(definition, 'sen6xSensor', {sensorModel: 255}), {sensor_model: null});
+    assert.equal(receive(definition, 'sen6xSensor', {sensorModel: 255}).sensor_model, null);
     assert.deepEqual(receive(definition, 'sen6xSensor', {sensorState: 2}), {sensor_status: 'ready'});
     for (const state of [0, 1, 3, 4, 99]) {
         const result = receive(definition, 'sen6xSensor', {sensorState: state});
@@ -133,6 +133,18 @@ test('sensor absence, warm-up, unsupported hardware and errors clear all measure
     }
 });
 
+
+test('model changes clear unsupported measurements even if separate reports are lost', () => {
+    const definition = definitions.find((entry) => entry.model === 'SEN6x-Router');
+    const report = (data) => receive(definition, 'sen6xSensor', data);
+    assert.deepEqual(report({sensorModel: 0}), {
+        sensor_model: 'SEN62', co2: null, formaldehyde: null, voc_index: null, nox_index: null,
+    });
+    assert.deepEqual(report({sensorModel: 3}), {sensor_model: 'SEN66', formaldehyde: null});
+    assert.deepEqual(report({sensorModel: 4}), {sensor_model: 'SEN68', co2: null});
+    assert.equal(report({sensorState: 0}).sensor_model, null);
+    assert.equal(report({sensorState: 3}).sensor_model, null);
+});
 
 test('router statistics preserve firmware units, counter rollover, and signed transmit power', () => {
     const definition = definitions.find((entry) => entry.model === 'SEN6x-Router');
