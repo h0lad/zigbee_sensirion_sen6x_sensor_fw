@@ -1,0 +1,9 @@
+Espressif SDK linking exception (AGPLv3 section 7)
+
+Copyright (C) 2026 SEN6x Zigbee Router contributors.
+
+This project's original code, configuration, tests, converter, and documentation are licensed under GNU AGPL version 3 only; see LICENSE.
+
+Its copyright holders additionally permit linking that code with the unmodified Espressif-supplied binary libraries in ESP-Zigbee-SDK and the PHY and radio libraries in ESP-IDF needed for ESP32-C6, and distributing the resulting firmware without providing unavailable source code for those libraries.
+
+All other AGPLv3 obligations for this project's code remain. Third-party components retain their own licenses; this exception grants no rights to their code or to other proprietary additions.

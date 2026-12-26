@@ -1,0 +1,68 @@
+#include "sen6x_monitor.h"
+
+#define SEN6X_SAMPLE_TIMEOUT_US 10000000
+
+void sen6x_monitor_init(sen6x_monitor_t *monitor)
+{
+    *monitor = (sen6x_monitor_t) {
+        .reading.model = SEN6X_MODEL_UNKNOWN,
+        .reading.state = SEN6X_STATE_ABSENT,
+    };
+    sen6x_sample_clear(&monitor->reading.sample);
+}
+
+static esp_err_t sensor_failed(sen6x_monitor_t *monitor, esp_err_t error)
+{
+    monitor->measuring = false;
+    sen6x_sample_clear(&monitor->reading.sample);
+    switch (error) {
+    case ESP_ERR_NOT_FOUND:
+        monitor->reading.state = SEN6X_STATE_ABSENT;
+        monitor->reading.model = SEN6X_MODEL_UNKNOWN;
+        break;
+    case ESP_ERR_NOT_SUPPORTED:
+        monitor->reading.state = SEN6X_STATE_UNSUPPORTED;
+        monitor->reading.model = SEN6X_MODEL_UNKNOWN;
+        break;
+    default:
+        monitor->reading.state = SEN6X_STATE_ERROR;
+        break;
+    }
+    return error;
+}
+
+esp_err_t sen6x_monitor_poll(sen6x_monitor_t *monitor, sen6x_handle_t sensor, int64_t now_us)
+{
+    if (monitor == NULL || sensor == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    sen6x_model_t model;
+    esp_err_t err = sen6x_detect(sensor, &model);
+    if (err != ESP_OK) {
+        monitor->reading.model = SEN6X_MODEL_UNKNOWN;
+        return sensor_failed(monitor, err);
+    }
+    if (!monitor->measuring || monitor->reading.model != model) {
+        monitor->reading.model = model;
+        monitor->reading.state = SEN6X_STATE_STARTING;
+        sen6x_sample_clear(&monitor->reading.sample);
+        err = sen6x_start(sensor);
+        if (err != ESP_OK) {
+            return sensor_failed(monitor, err);
+        }
+        monitor->measuring = true;
+        monitor->last_sample_us = now_us;
+    }
+
+    err = sen6x_read(sensor, &monitor->reading.sample);
+    if (err == ESP_ERR_NOT_FINISHED && now_us - monitor->last_sample_us < SEN6X_SAMPLE_TIMEOUT_US) {
+        return err;
+    }
+    if (err != ESP_OK) {
+        return sensor_failed(monitor, err == ESP_ERR_NOT_FINISHED ? ESP_ERR_TIMEOUT : err);
+    }
+    monitor->last_sample_us = now_us;
+    monitor->reading.state = SEN6X_STATE_READY;
+    return ESP_OK;
+}

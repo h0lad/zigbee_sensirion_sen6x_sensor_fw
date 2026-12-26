@@ -1,0 +1,42 @@
+menu "SEN6x router"
+
+    config SEN6X_SDA_GPIO
+        int "I2C SDA GPIO (XIAO D10)"
+        range 0 23
+        default 18
+
+    config SEN6X_SCL_GPIO
+        int "I2C SCL GPIO (XIAO D9)"
+        range 0 23
+        default 20
+
+    config PAIRING_BUTTON_GPIO
+        int "Pairing button input GPIO (XIAO D7)"
+        range 0 23
+        default 17
+
+    config PAIRING_BUTTON_GROUND_GPIO
+        int "Pairing button ground GPIO (XIAO D8, -1 for physical GND)"
+        range -1 23
+        default 19
+
+    config BOARD_XIAO_RF_SWITCH
+        bool "Enable XIAO RF switch on GPIO3 and GPIO14"
+        default y
+
+    config BOARD_EXTERNAL_ANTENNA
+        bool "Use external antenna"
+        depends on BOARD_XIAO_RF_SWITCH
+        default n
+
+    config SEN6X_REPORT_INTERVAL
+        int "Sensor publication interval (seconds)"
+        range 5 3600
+        default 30
+
+    config ZIGBEE_MAX_CHILDREN
+        int "Maximum router children"
+        range 1 32
+        default 10
+
+endmenu
