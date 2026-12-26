@@ -1,0 +1,4 @@
+#pragma once
+
+#define FIRMWARE_VERSION "@firmware_version@"
+#define FIRMWARE_FILE_VERSION @firmware_file_version@UL

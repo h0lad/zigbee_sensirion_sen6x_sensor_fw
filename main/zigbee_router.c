@@ -16,6 +16,9 @@
 #include "zigbee_router.h"
 #include "router_diagnostics.h"
 #include "router_health.h"
+#include "firmware_version.h"
+#include "ota_image.h"
+#include "zigbee_ota.h"
 
 #define ROUTER_READY BIT0
 #define ROUTER_FRAMEWORK_READY BIT1
@@ -88,7 +91,11 @@ static void create_basic_cluster(ezb_af_ep_desc_t endpoint)
 
     check_zigbee(ezb_zcl_basic_cluster_desc_add_attr(cluster, EZB_ZCL_ATTR_BASIC_MANUFACTURER_NAME_ID, "\x08" "DIY-SEN6"));
     check_zigbee(ezb_zcl_basic_cluster_desc_add_attr(cluster, EZB_ZCL_ATTR_BASIC_MODEL_IDENTIFIER_ID, "\x0c" "SEN6x-Router"));
-    check_zigbee(ezb_zcl_basic_cluster_desc_add_attr(cluster, EZB_ZCL_ATTR_BASIC_SW_BUILD_ID_ID, "\x05" "1.2.0"));
+    uint8_t build_id[sizeof(FIRMWARE_VERSION)] = {sizeof(FIRMWARE_VERSION) - 1};
+    memcpy(build_id + 1, FIRMWARE_VERSION, sizeof(FIRMWARE_VERSION) - 1);
+    check_zigbee(ezb_zcl_basic_cluster_desc_add_attr(cluster, EZB_ZCL_ATTR_BASIC_SW_BUILD_ID_ID, build_id));
+    const uint8_t hardware_version = OTA_HARDWARE_VERSION;
+    check_zigbee(ezb_zcl_basic_cluster_desc_add_attr(cluster, EZB_ZCL_ATTR_BASIC_HW_VERSION_ID, &hardware_version));
     add_cluster(endpoint, cluster);
 }
 
@@ -96,6 +103,7 @@ static void create_measurement_endpoint(ezb_af_device_desc_t device)
 {
     ezb_af_ep_desc_t endpoint = create_endpoint(SENSOR_ENDPOINT);
     create_basic_cluster(endpoint);
+    zigbee_ota_add_cluster(endpoint);
     add_cluster(endpoint, ezb_zcl_identify_create_cluster_desc(NULL, EZB_ZCL_CLUSTER_SERVER));
 
     const ezb_zcl_temperature_measurement_cluster_server_config_t temperature = {
@@ -170,6 +178,7 @@ static void register_device(void)
         create_analog_endpoint(device, &s_analog_sensors[i]);
     }
     check_zigbee(ezb_af_device_desc_register(device));
+    zigbee_ota_start(SENSOR_ENDPOINT);
 }
 
 static void schedule_commissioning(void)
@@ -232,6 +241,7 @@ static void network_maintenance_task(void *arg)
         }
         if (esp_zigbee_lock_acquire(pdMS_TO_TICKS(100))) {
             int64_t now = esp_timer_get_time();
+            zigbee_ota_poll(network_state() == ROUTER_NETWORK_ONLINE, now);
             if (s_commissioning_active && now - s_attempt_started >= 180000000 &&
                     ezb_bdb_get_commissioning_status() != EZB_BDB_STATUS_IN_PROGRESS) {
                 s_commissioning_active = false;

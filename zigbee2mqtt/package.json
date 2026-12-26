@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test ../tests/zigbee2mqtt.test.mjs"
+    "test": "node --test ../tests/zigbee2mqtt.test.mjs",
+    "test:ota": "node --test ../tests/ota.test.mjs"
   },
   "devDependencies": {
     "zigbee-herdsman-converters": "26.146.0"

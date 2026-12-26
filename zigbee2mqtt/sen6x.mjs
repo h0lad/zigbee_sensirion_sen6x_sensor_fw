@@ -151,6 +151,7 @@ function createDefinition(variant) {
         model: `${variant.name}-Router`,
         vendor: 'DIY-SEN6',
         description: `${variant.name} air quality sensor and Zigbee router`,
+        ota: variant.universal ? {manufacturerName: 'DIY-SEN6', modelId: 'SEN6x-Router'} : undefined,
         extend: variant.universal ? [m.deviceAddCustomCluster('sen6xSensor', sensorCluster)] : [],
         fromZigbee: [
             ...(variant.universal ? [{
