@@ -40,14 +40,14 @@ Prebuilt firmware: **Actions -> Firmware -> sen6x-zigbee-esp32c6**.
 ## Zigbee2MQTT
 
 1. Copy [sen6x.mjs](zigbee2mqtt/sen6x.mjs) to Zigbee2MQTT's `external_converters/`.
-2. For Zigbee2MQTT >=2.11, merge into `configuration.yaml`:
+2. For Zigbee2MQTT >=2.11: merge into `configuration.yaml`:
 
    ```yaml
    advanced:
      enable_external_js: true
    ```
 
-3. Restart Zigbee2MQTT, enable **Permit join**, and power the board. Device: `SEN6x-Router`.
+3. Restart Zigbee2MQT ->  enable **Permit join** and power the board. 
 
 ## Controls
 
