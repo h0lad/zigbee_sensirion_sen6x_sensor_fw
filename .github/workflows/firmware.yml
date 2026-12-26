@@ -46,26 +46,20 @@ jobs:
 
       - name: Package firmware and source
         run: |
-          cp build/sen6x_zigbee.bin build/sen6x-zigbee-esp32c6.app.bin
-          cp zigbee2mqtt/sen6x.mjs build/sen6x.mjs
-          cp LICENSE LICENSE-EXCEPTION sdkconfig build/
-          cp esp-zigbee-sdk/LICENSE build/ESPRESSIF-LICENSE
-          git archive --format=tar.gz --output=build/sen6x-source.tar.gz HEAD
-          printf 'ESP-IDF: https://github.com/espressif/esp-idf/tree/v6.0\nESP-Zigbee-SDK: https://github.com/espressif/esp-zigbee-sdk/tree/%s\n' "$(git -C esp-zigbee-sdk rev-parse HEAD)" > build/SOURCE.txt
+          artifact_dir="$RUNNER_TEMP/sen6x-artifact"
+          mkdir -p "$artifact_dir"
+          cp build/sen6x-zigbee-esp32c6.factory.bin "$artifact_dir/"
+          cp build/sen6x_zigbee.bin "$artifact_dir/sen6x-zigbee-esp32c6.app.bin"
+          cp zigbee2mqtt/sen6x.mjs "$artifact_dir/"
+          cp LICENSE LICENSE-EXCEPTION sdkconfig "$artifact_dir/"
+          cp esp-zigbee-sdk/LICENSE "$artifact_dir/ESPRESSIF-LICENSE"
+          git archive --format=tar.gz --output="$artifact_dir/sen6x-source.tar.gz" HEAD
+          printf 'ESP-IDF: https://github.com/espressif/esp-idf/tree/v6.0\nESP-Zigbee-SDK: https://github.com/espressif/esp-zigbee-sdk/tree/%s\n' "$(git -C esp-zigbee-sdk rev-parse HEAD)" > "$artifact_dir/SOURCE.txt"
 
       - name: Upload firmware
         uses: actions/upload-artifact@v6
         with:
           name: sen6x-zigbee-esp32c6
-          path: |
-            build/sen6x-zigbee-esp32c6.factory.bin
-            build/sen6x-zigbee-esp32c6.app.bin
-            build/sen6x.mjs
-            build/sen6x-source.tar.gz
-            build/SOURCE.txt
-            build/LICENSE
-            build/LICENSE-EXCEPTION
-            build/ESPRESSIF-LICENSE
-            build/sdkconfig
+          path: ${{ runner.temp }}/sen6x-artifact/
           if-no-files-found: error
           retention-days: 30
