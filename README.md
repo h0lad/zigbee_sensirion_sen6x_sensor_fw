@@ -1,6 +1,9 @@
-# SEN6x Zigbee Router
+# Zigbee Router/Sensor for Sensirion SEN6x sensors
 
-ESP32-C6 · ESP-IDF 6.0.x · Zigbee2MQTT · 20 dBm TX. Sensor model is autodetected. Keep powered continuously.
+Based on
+
+ - ESP-IDF v6.0 + esp-zigbee-sdk
+ - ESP32C6
 
 ## Wiring
 
@@ -25,7 +28,7 @@ idf.py build
 idf.py -p /dev/ttyACM0 flash monitor
 ```
 
-Prebuilt firmware: **Actions → Firmware → sen6x-zigbee-esp32c6**.
+Prebuilt firmware: **Actions -> Firmware -> sen6x-zigbee-esp32c6**.
 
 | Image | Flash offset | Pairing |
 | --- | --- | --- |
@@ -35,7 +38,7 @@ Prebuilt firmware: **Actions → Firmware → sen6x-zigbee-esp32c6**.
 ## Zigbee2MQTT
 
 1. Copy [sen6x.mjs](zigbee2mqtt/sen6x.mjs) to Zigbee2MQTT's `external_converters/`.
-2. For Zigbee2MQTT ≥2.11, merge into `configuration.yaml`:
+2. For Zigbee2MQTT >=2.11, merge into `configuration.yaml`:
 
    ```yaml
    advanced:
