@@ -1,9 +1,11 @@
-# Zigbee Router/Sensor for Sensirion SEN6x sensors
+# ESP32C6-based Zigbee Router/Sensor for Sensirion SEN6x sensors
 
-Based on
+Based on ESP-IDF v6.0 + esp-zigbee-sdk
 
- - ESP-IDF v6.0 + esp-zigbee-sdk
- - ESP32C6
+# 3D Printable Case
+
+[https://github.com/h0lad/3D-Printable-case-for-Sensirion-Sensors](https://github.com/h0lad/3D-Printable-case-for-Sensirion-Sensors)
+
 
 ## Wiring
 
