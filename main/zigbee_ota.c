@@ -1,16 +1,29 @@
 #include <string.h>
 
 #include "esp_app_desc.h"
-#include "esp_check.h"
 #include "esp_ota_ops.h"
 #include "esp_system.h"
 #include "esp_timer.h"
-#include "esp_zigbee.h"
+#include "zigbee_common.h"
+#include "ezbee/aps.h"
 #include "ezbee/zcl/cluster/ota_upgrade.h"
 
 #include "firmware_version.h"
 #include "ota_image.h"
 #include "zigbee_ota.h"
+
+#define OTA_IDLE_TIMEOUT_US 180000000LL
+#define OTA_QUERY_RETRY_US 60000000LL
+#define OTA_QUERY_INTERVAL_US 86400000000LL
+
+typedef enum {
+    OTA_IDLE,
+    OTA_OFFERED,
+    OTA_DOWNLOADING,
+    OTA_VERIFIED,
+    OTA_APPROVED,
+    OTA_RESTART_PENDING,
+} ota_phase_t;
 
 static const char *TAG = "zigbee_ota";
 static ota_image_t s_image;
@@ -18,17 +31,11 @@ static esp_ota_handle_t s_handle;
 static const esp_partition_t *s_partition;
 static esp_timer_handle_t s_restart_timer;
 static esp_timer_handle_t s_validation_timer;
-static bool s_checked;
-static bool s_apply_ready;
-static bool s_restart_pending;
+static ota_phase_t s_phase;
 static bool s_boot_confirmed;
-static int64_t s_next_query = 60000000;
+static int64_t s_next_query = OTA_QUERY_RETRY_US;
+static int64_t s_last_progress;
 static uint8_t s_endpoint;
-
-static void check_zigbee(ezb_err_t error)
-{
-    ESP_ERROR_CHECK(esp_zigbee_err_to_esp(error));
-}
 
 static void discard_update(void)
 {
@@ -36,7 +43,7 @@ static void discard_update(void)
         esp_ota_abort(s_handle);
         s_handle = 0;
     }
-    if (s_restart_pending) {
+    if (s_phase == OTA_RESTART_PENDING) {
         esp_timer_stop(s_restart_timer);
         esp_err_t err = esp_ota_set_boot_partition(esp_ota_get_running_partition());
         if (err == ESP_OK) {
@@ -47,9 +54,7 @@ static void discard_update(void)
         }
     }
     s_partition = NULL;
-    s_checked = false;
-    s_apply_ready = false;
-    s_restart_pending = false;
+    s_phase = OTA_IDLE;
     memset(&s_image, 0, sizeof(s_image));
 }
 
@@ -90,9 +95,9 @@ esp_err_t zigbee_ota_init(void)
     return ESP_OK;
 }
 
-void zigbee_ota_confirm_running(void)
+static void confirm_running(int64_t now)
 {
-    if (!s_boot_confirmed && esp_timer_get_time() >= 60000000) {
+    if (!s_boot_confirmed && now >= 60000000) {
         esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
         if (err == ESP_OK) {
             s_boot_confirmed = true;
@@ -106,6 +111,13 @@ void zigbee_ota_confirm_running(void)
 
 static bool write_image(void *context, const uint8_t *data, size_t size)
 {
+    if (s_handle == 0) {
+        esp_err_t err = esp_ota_begin(s_partition, OTA_WITH_SEQUENTIAL_WRITES, &s_handle);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "OTA begin failed: %s", esp_err_to_name(err));
+            return false;
+        }
+    }
     esp_err_t err = esp_ota_write(s_handle, data, size);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Flash write failed: %s", esp_err_to_name(err));
@@ -113,32 +125,40 @@ static bool write_image(void *context, const uint8_t *data, size_t size)
     return err == ESP_OK;
 }
 
-static bool image_is_compatible(uint16_t manufacturer, uint16_t type, uint32_t version, uint32_t size)
+static bool identity_matches(uint16_t manufacturer, uint16_t type, uint32_t version)
 {
-    const esp_partition_t *partition = esp_ota_get_next_update_partition(NULL);
-    return manufacturer == OTA_MANUFACTURER_CODE && type == OTA_IMAGE_TYPE &&
-           version > FIRMWARE_FILE_VERSION && (version & 0xff) == 0 &&
-           partition != NULL && size > OTA_PREFIX_SIZE && size - OTA_PREFIX_SIZE <= partition->size;
+    return manufacturer == OTA_MANUFACTURER_CODE && type == OTA_IMAGE_TYPE && version == s_image.file_version;
 }
 
-static esp_err_t begin_update(const ezb_zcl_ota_upgrade_client_progress_start_t *start)
+static ezb_zcl_status_t accept_offer(const ezb_zcl_ota_upgrade_new_image_t *image)
 {
-    if (s_restart_pending || !image_is_compatible(start->manuf_code, start->image_type, start->file_version, start->image_size)) {
-        return ESP_ERR_INVALID_ARG;
+    if (s_phase == OTA_OFFERED) {
+        discard_update();
     }
-    discard_update();
-    s_partition = esp_ota_get_next_update_partition(NULL);
-    if (!ota_image_begin(&s_image, start->image_size, start->file_version, s_partition->size, write_image, NULL)) {
-        return ESP_ERR_INVALID_SIZE;
+    if (image->status != EZB_ZCL_OTA_UPGRADE_STATUS_CODE_SUCCESS) {
+        return EZB_ZCL_STATUS_SUCCESS;
     }
-    ESP_RETURN_ON_ERROR(esp_ota_begin(s_partition, OTA_WITH_SEQUENTIAL_WRITES, &s_handle), TAG, "OTA begin failed");
-    ESP_LOGI(TAG, "Downloading firmware 0x%08lx, %lu bytes", start->file_version, start->image_size);
-    return ESP_OK;
+    ezb_extaddr_t coordinator = {0};
+    ezb_aps_get_trust_center_address(&coordinator);
+    if (!s_boot_confirmed || s_phase != OTA_IDLE || coordinator.u64 == 0 || coordinator.u64 == UINT64_MAX ||
+            image->server_address.u64 != coordinator.u64 || image->ep_id != 1 ||
+            image->manuf_code != OTA_MANUFACTURER_CODE || image->image_type != OTA_IMAGE_TYPE ||
+            image->file_version <= FIRMWARE_FILE_VERSION || (image->file_version & 0xff) != 0) {
+        return EZB_ZCL_STATUS_ABORT;
+    }
+    const esp_partition_t *partition = esp_ota_get_next_update_partition(NULL);
+    if (!partition || !ota_image_begin(&s_image, image->size, image->file_version, partition->size, write_image, NULL)) {
+        return EZB_ZCL_STATUS_ABORT;
+    }
+    s_partition = partition;
+    s_phase = OTA_OFFERED;
+    s_last_progress = esp_timer_get_time();
+    return EZB_ZCL_STATUS_SUCCESS;
 }
 
 static esp_err_t check_update(void)
 {
-    if (s_handle == 0 || !ota_image_complete(&s_image)) {
+    if (s_phase != OTA_DOWNLOADING || s_handle == 0 || !ota_image_complete(&s_image)) {
         return ESP_ERR_INVALID_STATE;
     }
     esp_ota_handle_t handle = s_handle;
@@ -152,23 +172,18 @@ static esp_err_t check_update(void)
             version != s_image.file_version) {
         return ESP_ERR_INVALID_RESPONSE;
     }
-    s_checked = true;
+    s_phase = OTA_VERIFIED;
     ESP_LOGI(TAG, "Firmware verified; waiting for server approval");
     return ESP_OK;
 }
 
-static bool identity_matches(uint16_t manufacturer, uint16_t type, uint32_t version)
-{
-    return manufacturer == OTA_MANUFACTURER_CODE && type == OTA_IMAGE_TYPE && version == s_image.file_version;
-}
-
 static esp_err_t finish_update(uint32_t delay)
 {
-    if (!s_checked || !s_apply_ready || s_restart_pending || delay == UINT32_MAX) {
+    if (s_phase != OTA_APPROVED || delay == UINT32_MAX) {
         return ESP_ERR_INVALID_STATE;
     }
     ESP_RETURN_ON_ERROR(esp_ota_set_boot_partition(s_partition), TAG, "Boot partition selection failed");
-    s_restart_pending = true;
+    s_phase = OTA_RESTART_PENDING;
     ESP_RETURN_ON_ERROR(esp_timer_start_once(s_restart_timer, delay == 0 ? 1000000 : (uint64_t)delay * 1000000),
                         TAG, "Restart scheduling failed");
     ESP_LOGI(TAG, "Update complete; restarting in %lu seconds", delay);
@@ -178,13 +193,25 @@ static esp_err_t finish_update(uint32_t delay)
 static void handle_progress(ezb_zcl_ota_upgrade_client_progress_message_t *message)
 {
     esp_err_t err = ESP_OK;
+    if (s_phase == OTA_RESTART_PENDING && message->in.progress != EZB_ZCL_OTA_UPGRADE_PROGRESS_ABORT) {
+        message->out.result = EZB_ZCL_STATUS_ABORT;
+        return;
+    }
+    uint32_t received = s_image.received;
     switch (message->in.progress) {
     case EZB_ZCL_OTA_UPGRADE_PROGRESS_START:
-        err = begin_update(&message->in.start);
+        if (s_phase != OTA_OFFERED || message->in.start.image_size != s_image.total_size ||
+                !identity_matches(message->in.start.manuf_code, message->in.start.image_type, message->in.start.file_version)) {
+            err = ESP_ERR_INVALID_ARG;
+        } else {
+            s_phase = OTA_DOWNLOADING;
+            ESP_LOGI(TAG, "Downloading firmware 0x%08lx, %lu bytes", s_image.file_version, s_image.total_size);
+        }
         break;
     case EZB_ZCL_OTA_UPGRADE_PROGRESS_RECEIVING:
-        if (s_handle == 0 || !ota_image_receive(&s_image, message->in.receiving.file_offset,
-                                                message->in.receiving.block, message->in.receiving.block_size)) {
+        if (s_phase != OTA_DOWNLOADING ||
+                !ota_image_receive(&s_image, message->in.receiving.file_offset,
+                                   message->in.receiving.block, message->in.receiving.block_size)) {
             err = ESP_ERR_INVALID_RESPONSE;
         }
         break;
@@ -193,10 +220,11 @@ static void handle_progress(ezb_zcl_ota_upgrade_client_progress_message_t *messa
               check_update() : ESP_ERR_INVALID_RESPONSE;
         break;
     case EZB_ZCL_OTA_UPGRADE_PROGRESS_APPLY:
-        if (!s_checked || !identity_matches(message->in.apply.manuf_code, message->in.apply.image_type, message->in.apply.file_version)) {
+        if (s_phase != OTA_VERIFIED ||
+                !identity_matches(message->in.apply.manuf_code, message->in.apply.image_type, message->in.apply.file_version)) {
             err = ESP_ERR_INVALID_STATE;
         } else {
-            s_apply_ready = true;
+            s_phase = OTA_APPROVED;
         }
         break;
     case EZB_ZCL_OTA_UPGRADE_PROGRESS_FINISH:
@@ -214,6 +242,9 @@ static void handle_progress(ezb_zcl_ota_upgrade_client_progress_message_t *messa
         ESP_LOGE(TAG, "Update rejected at stage %u: %s", message->in.progress, esp_err_to_name(err));
         discard_update();
     }
+    if (message->in.progress != EZB_ZCL_OTA_UPGRADE_PROGRESS_RECEIVING || s_image.received > received) {
+        s_last_progress = esp_timer_get_time();
+    }
     message->out.result = err == ESP_OK ? EZB_ZCL_STATUS_SUCCESS : EZB_ZCL_STATUS_ABORT;
 }
 
@@ -223,10 +254,7 @@ static void action_handler(ezb_zcl_core_action_callback_id_t callback, void *mes
         handle_progress(message);
     } else if (callback == EZB_ZCL_CORE_OTA_UPGRADE_QUERY_NEXT_IMAGE_RSP_CB_ID) {
         ezb_zcl_ota_upgrade_query_next_image_rsp_message_t *response = message;
-        const ezb_zcl_ota_upgrade_new_image_t *image = &response->in.image;
-        bool available = image->status == EZB_ZCL_OTA_UPGRADE_STATUS_CODE_SUCCESS;
-        response->out.result = !available || image_is_compatible(image->manuf_code, image->image_type, image->file_version, image->size) ?
-                               EZB_ZCL_STATUS_SUCCESS : EZB_ZCL_STATUS_ABORT;
+        response->out.result = accept_offer(&response->in.image);
     }
 }
 
@@ -257,7 +285,19 @@ void zigbee_ota_start(uint8_t endpoint)
 
 void zigbee_ota_poll(bool online, int64_t now)
 {
-    if (!online || s_handle != 0 || s_checked || s_restart_pending || now < s_next_query) {
+    if (s_phase == OTA_RESTART_PENDING) {
+        return;
+    }
+    if (s_phase != OTA_IDLE && now - s_last_progress >= OTA_IDLE_TIMEOUT_US) {
+        ESP_LOGW(TAG, "OTA transfer timed out");
+        discard_update();
+        s_next_query = now + OTA_QUERY_RETRY_US;
+    }
+    if (!online) {
+        return;
+    }
+    confirm_running(now);
+    if (!s_boot_confirmed || s_phase != OTA_IDLE || now < s_next_query) {
         return;
     }
     const ezb_zcl_ota_upgrade_query_next_image_req_cmd_t query = {
@@ -277,5 +317,5 @@ void zigbee_ota_poll(bool online, int64_t now)
         },
     };
     ezb_err_t err = ezb_zcl_ota_upgrade_query_next_image_cmd_req(&query);
-    s_next_query = now + (err == EZB_ERR_NONE ? 86400000000LL : 60000000LL);
+    s_next_query = now + (err == EZB_ERR_NONE ? OTA_QUERY_INTERVAL_US : OTA_QUERY_RETRY_US);
 }

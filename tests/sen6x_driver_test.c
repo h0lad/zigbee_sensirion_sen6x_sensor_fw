@@ -11,7 +11,11 @@
 static const char *s_product;
 static bool s_corrupt;
 static bool s_absent;
-static bool s_ready = true;
+static bool s_bus_stuck;
+static bool s_bad_measurement;
+static unsigned s_resets;
+static uint8_t s_ready = 1;
+static bool s_empty_sample;
 static bool s_start_error;
 static bool s_read_error;
 static unsigned s_starts;
@@ -52,12 +56,17 @@ esp_err_t i2c_del_master_bus(i2c_master_bus_handle_t bus)
 esp_err_t i2c_master_bus_reset(i2c_master_bus_handle_t bus)
 {
     assert(bus == &s_bus);
+    s_resets++;
+    s_bus_stuck = false;
     return ESP_OK;
 }
 
 esp_err_t i2c_master_probe(i2c_master_bus_handle_t bus, uint16_t address, int timeout)
 {
     assert(bus == &s_bus && address == 0x6b && timeout > 0);
+    if (s_bus_stuck) {
+        return ESP_ERR_TIMEOUT;
+    }
     return s_absent ? ESP_ERR_NOT_FOUND : ESP_OK;
 }
 
@@ -92,7 +101,12 @@ esp_err_t i2c_master_receive(i2c_master_dev_handle_t device, uint8_t *data, size
             return ESP_FAIL;
         }
         for (size_t i = 0; i < s_measurement_words; i++) {
-            response[i * 2 + 1] = 100;
+            if (s_empty_sample) {
+                response[i * 2] = i < 4 || i == 8 ? 0xff : 0x7f;
+                response[i * 2 + 1] = 0xff;
+            } else {
+                response[i * 2 + 1] = 100;
+            }
         }
     }
     for (size_t i = 0; i < size / 3; i++) {
@@ -100,7 +114,7 @@ esp_err_t i2c_master_receive(i2c_master_dev_handle_t device, uint8_t *data, size
         data[i * 3 + 1] = response[i * 2 + 1];
         data[i * 3 + 2] = sen6x_crc(&response[i * 2], 2);
     }
-    if (s_corrupt) {
+    if (s_corrupt || (s_bad_measurement && s_command == s_read_command)) {
         data[size - 1] ^= 1;
     }
     return ESP_OK;
@@ -195,6 +209,32 @@ static void test_sensor_changes(sen6x_handle_t sensor)
     s_read_error = false;
     assert(sen6x_monitor_poll(&monitor, sensor, 36000000) == ESP_OK);
     assert(monitor.reading.state == SEN6X_STATE_READY);
+    starts = s_starts;
+    s_bad_measurement = true;
+    assert(sen6x_monitor_poll(&monitor, sensor, 38000000) == ESP_ERR_INVALID_CRC);
+    assert(monitor.reading.state == SEN6X_STATE_READY);
+    s_bad_measurement = false;
+    assert(sen6x_monitor_poll(&monitor, sensor, 40000000) == ESP_OK);
+    assert(s_starts == starts);
+    s_bad_measurement = true;
+    assert(sen6x_monitor_poll(&monitor, sensor, 50000000) == ESP_ERR_INVALID_CRC);
+    assert_unavailable(&monitor, SEN6X_STATE_ERROR);
+    s_bad_measurement = false;
+    assert(sen6x_monitor_poll(&monitor, sensor, 52000000) == ESP_OK);
+    assert(s_starts == starts + 1);
+    assert(s_resets == 0);
+    s_bus_stuck = true;
+    assert(sen6x_monitor_poll(&monitor, sensor, 54000000) == ESP_OK);
+    assert(s_resets == 1 && s_starts == starts + 1);
+    s_empty_sample = true;
+    assert(sen6x_monitor_poll(&monitor, sensor, 56000000) == ESP_ERR_NOT_FINISHED);
+    assert(monitor.reading.sample.values[SEN6X_CO2] == 100.0f);
+    assert(sen6x_monitor_poll(&monitor, sensor, 64000000) == ESP_ERR_TIMEOUT);
+    assert_unavailable(&monitor, SEN6X_STATE_ERROR);
+    s_empty_sample = false;
+    s_ready = 2;
+    assert(sen6x_monitor_poll(&monitor, sensor, 66000000) == ESP_ERR_INVALID_RESPONSE);
+    assert_unavailable(&monitor, SEN6X_STATE_ERROR);
 }
 
 int main(void)

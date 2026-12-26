@@ -56,7 +56,8 @@ esp_err_t sen6x_monitor_poll(sen6x_monitor_t *monitor, sen6x_handle_t sensor, in
     }
 
     err = sen6x_read(sensor, &monitor->reading.sample);
-    if (err == ESP_ERR_NOT_FINISHED && now_us - monitor->last_sample_us < SEN6X_SAMPLE_TIMEOUT_US) {
+    if ((err == ESP_ERR_NOT_FINISHED || err == ESP_ERR_INVALID_CRC) &&
+            now_us - monitor->last_sample_us < SEN6X_SAMPLE_TIMEOUT_US) {
         return err;
     }
     if (err != ESP_OK) {

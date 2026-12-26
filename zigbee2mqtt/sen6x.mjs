@@ -21,18 +21,17 @@ const sensorCluster = {
 const measurements = [
     {cluster: 'msTemperatureMeasurement', property: 'temperature', scale: 0.01, invalid: -32768, change: 50},
     {cluster: 'msRelativeHumidity', property: 'humidity', scale: 0.01, invalid: 65535, change: 100},
-    {cluster: 'pm25Measurement', property: 'pm25', scale: 1, change: 1},
-    {cluster: 'msCO2', property: 'co2', scale: 1000000, change: 0.00005},
-];
-
-const analogSensors = [
+    {cluster: 'pm25Measurement', property: 'pm25', change: 1},
+    {cluster: 'msCO2', property: 'co2', scale: 1000000, change: 0.00005, requires: 'co2'},
     {endpoint: 2, property: 'pm1', unit: 'µg/m³', description: 'PM1.0 mass concentration'},
     {endpoint: 3, property: 'pm4', unit: 'µg/m³', description: 'PM4.0 mass concentration'},
     {endpoint: 4, property: 'pm10', unit: 'µg/m³', description: 'PM10.0 mass concentration'},
-    {endpoint: 5, property: 'voc_index', description: 'Sensirion VOC index'},
-    {endpoint: 6, property: 'nox_index', description: 'Sensirion NOx index'},
-    {endpoint: 7, property: 'formaldehyde', unit: 'ppb', description: 'Formaldehyde concentration'},
-];
+    {endpoint: 5, property: 'voc_index', description: 'Sensirion VOC index', requires: 'gas'},
+    {endpoint: 6, property: 'nox_index', description: 'Sensirion NOx index', requires: 'gas'},
+    {endpoint: 7, property: 'formaldehyde', unit: 'ppb', description: 'Formaldehyde concentration', requires: 'formaldehyde'},
+].map((field) => field.cluster
+    ? {endpoint: 1, attribute: 'measuredValue', ...field}
+    : {cluster: 'genAnalogInput', attribute: 'presentValue', change: 1, ...field});
 
 const variants = [
     {name: 'SEN62', gas: false, co2: false, formaldehyde: false},
@@ -98,36 +97,56 @@ function normalize(value, scale = 1, invalid) {
     return Math.round(value * scale * 100) / 100;
 }
 
-function analogSupported(sensor, variant) {
-    if (sensor.endpoint === 5 || sensor.endpoint === 6) {
-        return variant.gas;
+function decodeStatus({sensorModel, sensorState, routerStatistics}) {
+    const result = decodeRouterStatistics(routerStatistics);
+    const detected = variants[sensorModel];
+    if (sensorModel !== undefined) {
+        result.sensor_model = detected?.name ?? null;
     }
-    return sensor.endpoint !== 7 || variant.formaldehyde;
+    if (sensorState !== undefined) {
+        result.sensor_status = sensorStates[sensorState] ?? 'error';
+        if (['absent', 'unsupported'].includes(result.sensor_status)) {
+            result.sensor_model = null;
+        }
+    }
+    const unavailable = sensorState !== undefined && result.sensor_status !== 'ready';
+    for (const field of measurements) {
+        if (unavailable || (sensorModel !== undefined && field.requires && !detected?.[field.requires])) {
+            result[field.property] = null;
+        }
+    }
+    return result;
+}
+
+function measurementExpose({property, description, unit}) {
+    if (!description) {
+        return e[property]().withAccess(access.STATE_GET);
+    }
+    const expose = e.numeric(property, access.STATE_GET).withDescription(description);
+    return unit ? expose.withUnit(unit) : expose;
 }
 
 function createDefinition(variant) {
-    const standard = measurements.filter((sensor) => sensor.property !== 'co2' || variant.co2);
-    const analog = analogSensors.filter((sensor) => analogSupported(sensor, variant));
-    const properties = new Map([
-        ...standard.map((sensor) => [sensor.property, {endpoint: 1, cluster: sensor.cluster, attribute: 'measuredValue'}]),
-        ...analog.map((sensor) => [sensor.property, {endpoint: sensor.endpoint, cluster: 'genAnalogInput', attribute: 'presentValue'}]),
-    ]);
-
-    const sensors = [e.temperature(), e.humidity(), e.pm25()];
-    if (variant.co2) {
-        sensors.push(e.co2());
-    }
-    for (const sensor of analog) {
-        const expose = e.numeric(sensor.property, access.STATE_GET).withDescription(sensor.description);
-        if (sensor.unit) {
-            expose.withUnit(sensor.unit);
-        }
-        sensors.push(expose);
-    }
-    for (const sensor of sensors) {
-        sensor.withAccess(access.STATE_GET);
-    }
+    const fields = measurements.filter((field) => !field.requires || variant[field.requires]);
+    const properties = new Map(fields.map((field) => [field.property, field]));
+    const sensors = fields.map(measurementExpose);
+    const clusters = new Set(fields.map((field) => field.cluster));
+    const fromZigbee = [...clusters].map((cluster) => ({
+        cluster,
+        type: ['attributeReport', 'readResponse'],
+        convert: (model, message) => {
+            const field = fields.find((item) => item.cluster === cluster && item.endpoint === message.endpoint.ID);
+            if (field && message.data[field.attribute] !== undefined) {
+                return {[field.property]: normalize(message.data[field.attribute], field.scale, field.invalid)};
+            }
+        },
+    }));
     if (variant.universal) {
+        fromZigbee.push({
+            cluster: 'sen6xSensor',
+            type: ['attributeReport', 'readResponse'],
+            convert: (model, message) => decodeStatus(message.data),
+        });
         sensors.push(e.text('sensor_model', access.STATE_GET).withDescription('Detected sensor model'));
         sensors.push(e.enum('sensor_status', access.STATE_GET, sensorStates).withDescription('Sensor connection and acquisition status'));
         properties.set('sensor_model', {endpoint: 1, cluster: 'sen6xSensor', attribute: 'sensorModel'});
@@ -153,49 +172,7 @@ function createDefinition(variant) {
         description: `${variant.name} air quality sensor and Zigbee router`,
         ota: variant.universal ? {manufacturerName: 'DIY-SEN6', modelId: 'SEN6x-Router'} : undefined,
         extend: variant.universal ? [m.deviceAddCustomCluster('sen6xSensor', sensorCluster)] : [],
-        fromZigbee: [
-            ...(variant.universal ? [{
-                cluster: 'sen6xSensor',
-                type: ['attributeReport', 'readResponse'],
-                convert: (model, message) => {
-                    const result = {};
-                    if (message.data.sensorModel !== undefined) {
-                        result.sensor_model = variants[message.data.sensorModel]?.name ?? null;
-                    }
-                    if (message.data.sensorState !== undefined) {
-                        result.sensor_status = sensorStates[message.data.sensorState] ?? 'error';
-                        if (result.sensor_status !== 'ready') {
-                            for (const sensor of [...standard, ...analog]) {
-                                result[sensor.property] = null;
-                            }
-                        }
-                    }
-                    if (message.data.routerStatistics !== undefined) {
-                        Object.assign(result, decodeRouterStatistics(message.data.routerStatistics));
-                    }
-                    return result;
-                },
-            }] : []),
-            ...standard.map((sensor) => ({
-                cluster: sensor.cluster,
-                type: ['attributeReport', 'readResponse'],
-                convert: (model, message) => {
-                    if (message.data.measuredValue !== undefined) {
-                        return {[sensor.property]: normalize(message.data.measuredValue, sensor.scale, sensor.invalid)};
-                    }
-                },
-            })),
-            {
-                cluster: 'genAnalogInput',
-                type: ['attributeReport', 'readResponse'],
-                convert: (model, message) => {
-                    const sensor = analog.find((entry) => entry.endpoint === message.endpoint.ID);
-                    if (sensor && message.data.presentValue !== undefined) {
-                        return {[sensor.property]: normalize(message.data.presentValue)};
-                    }
-                },
-            },
-        ],
+        fromZigbee,
         toZigbee: [{
             key: [...properties.keys()],
             convertGet: async (entity, key, meta) => {
@@ -218,26 +195,16 @@ function createDefinition(variant) {
                 await endpoint.configureReporting('sen6xSensor', statusReporting);
                 await endpoint.read('sen6xSensor', ['sensorModel', 'sensorState', 'routerStatistics']);
             }
-            await reporting.bind(endpoint, coordinatorEndpoint, standard.map((sensor) => sensor.cluster));
-            for (const sensor of standard) {
-                await endpoint.configureReporting(sensor.cluster, [{
-                    attribute: 'measuredValue',
+            for (const field of fields) {
+                const target = device.getEndpoint(field.endpoint);
+                await reporting.bind(target, coordinatorEndpoint, [field.cluster]);
+                await target.configureReporting(field.cluster, [{
+                    attribute: field.attribute,
                     minimumReportInterval: 30,
                     maximumReportInterval: 300,
-                    reportableChange: sensor.change,
+                    reportableChange: field.change,
                 }]);
-                await endpoint.read(sensor.cluster, ['measuredValue']);
-            }
-            for (const sensor of analog) {
-                const analogEndpoint = device.getEndpoint(sensor.endpoint);
-                await reporting.bind(analogEndpoint, coordinatorEndpoint, ['genAnalogInput']);
-                await analogEndpoint.configureReporting('genAnalogInput', [{
-                    attribute: 'presentValue',
-                    minimumReportInterval: 30,
-                    maximumReportInterval: 300,
-                    reportableChange: 1,
-                }]);
-                await analogEndpoint.read('genAnalogInput', ['presentValue']);
+                await target.read(field.cluster, [field.attribute]);
             }
             device.powerSource = 'DC Source';
             await device.save();

@@ -1,0 +1,224 @@
+#include <math.h>
+#include <string.h>
+
+#include "zigbee_common.h"
+#include "ezbee/zcl/cluster/analog_input_desc.h"
+#include "ezbee/zcl/cluster/basic_desc.h"
+#include "ezbee/zcl/cluster/custom.h"
+#include "ezbee/zcl/cluster/identify_desc.h"
+#include "ezbee/zcl/cluster/simple_measurement.h"
+
+#include "zigbee_sensor.h"
+#include "router_diagnostics.h"
+#include "firmware_version.h"
+#include "ota_image.h"
+#include "zigbee_ota.h"
+
+#define SENSOR_DEVICE_ID 0x000c
+
+static const char *TAG = "zigbee_sensor";
+
+static void add_cluster(ezb_af_ep_desc_t endpoint, ezb_zcl_cluster_desc_t cluster)
+{
+    ESP_ERROR_CHECK(cluster != NULL ? ESP_OK : ESP_ERR_NO_MEM);
+    check_zigbee(ezb_af_endpoint_add_cluster_desc(endpoint, cluster));
+}
+
+static ezb_af_ep_desc_t create_endpoint(uint8_t id)
+{
+    const ezb_af_ep_config_t config = {
+        .ep_id = id,
+        .app_profile_id = EZB_AF_HA_PROFILE_ID,
+        .app_device_id = SENSOR_DEVICE_ID,
+    };
+    ezb_af_ep_desc_t endpoint = ezb_af_create_endpoint_desc(&config);
+    ESP_ERROR_CHECK(endpoint != NULL ? ESP_OK : ESP_ERR_NO_MEM);
+    return endpoint;
+}
+
+static void add_basic_string(ezb_zcl_cluster_desc_t cluster, uint16_t attribute, const char *text)
+{
+    uint8_t data[33];
+    size_t length = strlen(text);
+    ESP_ERROR_CHECK(length < sizeof(data) ? ESP_OK : ESP_ERR_INVALID_SIZE);
+    data[0] = length;
+    memcpy(data + 1, text, length);
+    check_zigbee(ezb_zcl_basic_cluster_desc_add_attr(cluster, attribute, data));
+}
+
+static void create_basic_cluster(ezb_af_ep_desc_t endpoint, const zigbee_sensor_profile_t *profile)
+{
+    const ezb_zcl_basic_cluster_server_config_t config = {
+        .zcl_version = EZB_ZCL_BASIC_ZCL_VERSION_DEFAULT_VALUE,
+        .power_source = EZB_ZCL_BASIC_POWER_SOURCE_DC_SOURCE,
+    };
+    ezb_zcl_cluster_desc_t cluster = ezb_zcl_basic_create_cluster_desc(&config, EZB_ZCL_CLUSTER_SERVER);
+    ESP_ERROR_CHECK(cluster != NULL ? ESP_OK : ESP_ERR_NO_MEM);
+
+    add_basic_string(cluster, EZB_ZCL_ATTR_BASIC_MANUFACTURER_NAME_ID, profile->manufacturer);
+    add_basic_string(cluster, EZB_ZCL_ATTR_BASIC_MODEL_IDENTIFIER_ID, profile->model);
+    add_basic_string(cluster, EZB_ZCL_ATTR_BASIC_SW_BUILD_ID_ID, ZIGBEE_BUILD_ID);
+    const uint8_t hardware_version = OTA_HARDWARE_VERSION;
+    check_zigbee(ezb_zcl_basic_cluster_desc_add_attr(cluster, EZB_ZCL_ATTR_BASIC_HW_VERSION_ID, &hardware_version));
+    add_cluster(endpoint, cluster);
+}
+
+static ezb_zcl_cluster_desc_t measurement_cluster(zigbee_measurement_type_t type)
+{
+    const ezb_zcl_temperature_measurement_cluster_server_config_t temperature = {
+        .measured_value = INT16_MIN, .min_measured_value = -4000, .max_measured_value = 8500,
+    };
+    const ezb_zcl_rel_humidity_measurement_cluster_server_config_t humidity = {
+        .measured_value = UINT16_MAX, .max_measured_value = 10000,
+    };
+    const ezb_zcl_pm2_5_measurement_cluster_server_config_t pm25 = {
+        .measured_value = NAN, .max_measured_value = EZB_ZCL_PM2_5_MEASUREMENT_MAX_MEASURED_VALUE_MAX_VALUE,
+    };
+    const ezb_zcl_carbon_dioxide_measurement_cluster_server_config_t co2 = {
+        .measured_value = NAN, .max_measured_value = 0.065534f,
+    };
+    switch (type) {
+    case ZIGBEE_TEMPERATURE:
+        return ezb_zcl_temperature_measurement_create_cluster_desc(&temperature, EZB_ZCL_CLUSTER_SERVER);
+    case ZIGBEE_HUMIDITY:
+        return ezb_zcl_rel_humidity_measurement_create_cluster_desc(&humidity, EZB_ZCL_CLUSTER_SERVER);
+    case ZIGBEE_PM25:
+        return ezb_zcl_pm2_5_measurement_create_cluster_desc(&pm25, EZB_ZCL_CLUSTER_SERVER);
+    case ZIGBEE_CO2:
+        return ezb_zcl_carbon_dioxide_measurement_create_cluster_desc(&co2, EZB_ZCL_CLUSTER_SERVER);
+    default:
+        return NULL;
+    }
+}
+
+static void add_status_cluster(ezb_af_ep_desc_t endpoint)
+{
+    const ezb_zcl_custom_cluster_config_t status_config = {.cluster_id = SENSOR_STATUS_CLUSTER};
+    ezb_zcl_cluster_desc_t status = ezb_zcl_custom_create_cluster_desc(&status_config, EZB_ZCL_CLUSTER_SERVER);
+    ESP_ERROR_CHECK(status != NULL ? ESP_OK : ESP_ERR_NO_MEM);
+    uint8_t sensor_model = UINT8_MAX;
+    uint8_t sensor_state = 0;
+    uint16_t revision = 1;
+    uint8_t access = EZB_ZCL_ATTR_ACCESS_READ | EZB_ZCL_ATTR_ACCESS_REPORTING;
+    check_zigbee(ezb_zcl_custom_cluster_desc_add_attr(status, SENSOR_MODEL_ATTRIBUTE, EZB_ZCL_ATTR_TYPE_ENUM8,
+                                                      access, &sensor_model));
+    check_zigbee(ezb_zcl_custom_cluster_desc_add_attr(status, SENSOR_STATE_ATTRIBUTE, EZB_ZCL_ATTR_TYPE_ENUM8,
+                                                      access, &sensor_state));
+    if (ezb_zcl_cluster_get_attr_desc(status, EZB_ZCL_ATTR_GLOBAL_CLUSTER_REVISION_ID, EZB_ZCL_STD_MANUF_CODE) == NULL) {
+        check_zigbee(ezb_zcl_custom_cluster_desc_add_attr(status, EZB_ZCL_ATTR_GLOBAL_CLUSTER_REVISION_ID,
+                                                          EZB_ZCL_ATTR_TYPE_UINT16, EZB_ZCL_ATTR_ACCESS_READ, &revision));
+    }
+    router_diagnostics_add_attributes(status);
+    add_cluster(endpoint, status);
+}
+
+static void create_analog_endpoint(ezb_af_device_desc_t device, const zigbee_measurement_t *sensor)
+{
+    ezb_af_ep_desc_t endpoint = create_endpoint(sensor->endpoint);
+    const ezb_zcl_analog_input_cluster_server_config_t config = {
+        .present_value = NAN,
+        .status_flags = EZB_ZCL_ANALOG_INPUT_STATUS_FLAGS_FAULT,
+    };
+    ezb_zcl_cluster_desc_t cluster = ezb_zcl_analog_input_create_cluster_desc(&config, EZB_ZCL_CLUSTER_SERVER);
+    ESP_ERROR_CHECK(cluster != NULL ? ESP_OK : ESP_ERR_NO_MEM);
+
+    uint8_t description[33] = {0};
+    ESP_ERROR_CHECK(strlen(sensor->description) < sizeof(description) ? ESP_OK : ESP_ERR_INVALID_SIZE);
+    description[0] = strlen(sensor->description);
+    memcpy(description + 1, sensor->description, description[0]);
+    check_zigbee(ezb_zcl_analog_input_cluster_desc_add_attr(cluster, EZB_ZCL_ATTR_ANALOG_INPUT_DESCRIPTION_ID, description));
+    add_cluster(endpoint, cluster);
+    check_zigbee(ezb_af_device_add_endpoint_desc(device, endpoint));
+}
+
+void zigbee_sensor_register(const zigbee_sensor_profile_t *profile)
+{
+    ezb_af_device_desc_t device = ezb_af_create_device_desc();
+    ESP_ERROR_CHECK(device != NULL ? ESP_OK : ESP_ERR_NO_MEM);
+    ezb_af_ep_desc_t endpoint = create_endpoint(SENSOR_ENDPOINT);
+    create_basic_cluster(endpoint, profile);
+    zigbee_ota_add_cluster(endpoint);
+    add_cluster(endpoint, ezb_zcl_identify_create_cluster_desc(NULL, EZB_ZCL_CLUSTER_SERVER));
+    for (size_t i = 0; i < profile->count; i++) {
+        const zigbee_measurement_t *field = &profile->measurements[i];
+        if (field->type != ZIGBEE_ANALOG) {
+            add_cluster(endpoint, measurement_cluster(field->type));
+        }
+    }
+    add_status_cluster(endpoint);
+    check_zigbee(ezb_af_device_add_endpoint_desc(device, endpoint));
+    for (size_t i = 0; i < profile->count; i++) {
+        const zigbee_measurement_t *field = &profile->measurements[i];
+        if (field->type == ZIGBEE_ANALOG) {
+            create_analog_endpoint(device, field);
+        }
+    }
+    check_zigbee(ezb_af_device_desc_register(device));
+    zigbee_ota_start(SENSOR_ENDPOINT);
+}
+
+static void publish(uint8_t endpoint, uint16_t cluster, uint16_t attribute, const void *value, bool report)
+{
+    ezb_zcl_status_t status = ezb_zcl_set_attr_value(endpoint, cluster, EZB_ZCL_CLUSTER_SERVER, attribute,
+                                                     EZB_ZCL_STD_MANUF_CODE, (void *)value, false);
+    if (status != EZB_ZCL_STATUS_SUCCESS) {
+        ESP_LOGW(TAG, "Attribute update failed on endpoint %u, cluster 0x%04x: 0x%x", endpoint, cluster, status);
+        return;
+    }
+    if (!report) {
+        return;
+    }
+    const ezb_zcl_report_attr_cmd_t command = {
+        .cmd_ctrl = {
+            .dst_addr.addr_mode = EZB_ADDR_MODE_NONE,
+            .src_ep = endpoint,
+            .cluster_id = cluster,
+            .fc.direction = EZB_ZCL_CMD_DIRECTION_TO_CLI,
+            .fc.dis_default_rsp = true,
+        },
+        .payload.attr_id = attribute,
+    };
+    ezb_err_t err = ezb_zcl_report_attr_cmd_req(&command);
+    if (err != EZB_ERR_NONE) {
+        ESP_LOGD(TAG, "Report deferred for endpoint %u, cluster 0x%04x: 0x%x", endpoint, cluster, err);
+    }
+}
+
+void zigbee_sensor_update(const zigbee_sensor_profile_t *profile, uint8_t model, uint8_t state,
+                          const float *values, bool online, bool refresh)
+{
+    publish(SENSOR_ENDPOINT, SENSOR_STATUS_CLUSTER, SENSOR_MODEL_ATTRIBUTE, &model, online && refresh);
+    publish(SENSOR_ENDPOINT, SENSOR_STATUS_CLUSTER, SENSOR_STATE_ATTRIBUTE, &state, online && refresh);
+    for (size_t i = 0; i < profile->count; i++) {
+        zigbee_measurement_t *field = &profile->measurements[i];
+        float value = values[i];
+        bool available = isfinite(value);
+        bool report = online && (refresh || available != field->available);
+        field->available = available;
+        switch (field->type) {
+        case ZIGBEE_TEMPERATURE: {
+            int16_t temperature = value >= -40 && value <= 85 ? lroundf(value * 100) : INT16_MIN;
+            publish(SENSOR_ENDPOINT, EZB_ZCL_CLUSTER_ID_TEMPERATURE_MEASUREMENT, 0, &temperature, report);
+            break;
+        }
+        case ZIGBEE_HUMIDITY: {
+            uint16_t humidity = value >= 0 && value <= 100 ? lroundf(value * 100) : UINT16_MAX;
+            publish(SENSOR_ENDPOINT, EZB_ZCL_CLUSTER_ID_REL_HUMIDITY_MEASUREMENT, 0, &humidity, report);
+            break;
+        }
+        case ZIGBEE_PM25:
+            publish(SENSOR_ENDPOINT, EZB_ZCL_CLUSTER_ID_PM2_5_MEASUREMENT, 0, &value, report);
+            break;
+        case ZIGBEE_CO2:
+            value /= 1000000.0f;
+            publish(SENSOR_ENDPOINT, EZB_ZCL_CLUSTER_ID_CARBON_DIOXIDE_MEASUREMENT, 0, &value, report);
+            break;
+        case ZIGBEE_ANALOG: {
+            uint8_t status = available ? 0 : EZB_ZCL_ANALOG_INPUT_STATUS_FLAGS_FAULT;
+            publish(field->endpoint, EZB_ZCL_CLUSTER_ID_ANALOG_INPUT, EZB_ZCL_ATTR_ANALOG_INPUT_STATUS_FLAGS_ID, &status, false);
+            publish(field->endpoint, EZB_ZCL_CLUSTER_ID_ANALOG_INPUT, EZB_ZCL_ATTR_ANALOG_INPUT_PRESENT_VALUE_ID, &value, report);
+            break;
+        }
+        }
+    }
+}

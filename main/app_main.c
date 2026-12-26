@@ -5,12 +5,34 @@
 #include "freertos/task.h"
 #include "nvs_flash.h"
 
+#include "firmware_version.h"
 #include "pairing_button.h"
 #include "sen6x_monitor.h"
 #include "zigbee_router.h"
 #include "zigbee_ota.h"
 
 static const char *TAG = "sen6x_router";
+
+static zigbee_measurement_t s_measurements[SEN6X_VALUE_COUNT] = {
+    [SEN6X_TEMPERATURE] = {ZIGBEE_TEMPERATURE},
+    [SEN6X_HUMIDITY] = {ZIGBEE_HUMIDITY},
+    [SEN6X_PM2_5] = {ZIGBEE_PM25},
+    [SEN6X_CO2] = {ZIGBEE_CO2},
+    [SEN6X_PM1] = {ZIGBEE_ANALOG, 2, "PM1.0"},
+    [SEN6X_PM4] = {ZIGBEE_ANALOG, 3, "PM4.0"},
+    [SEN6X_PM10] = {ZIGBEE_ANALOG, 4, "PM10.0"},
+    [SEN6X_VOC_INDEX] = {ZIGBEE_ANALOG, 5, "VOC index"},
+    [SEN6X_NOX_INDEX] = {ZIGBEE_ANALOG, 6, "NOx index"},
+    [SEN6X_FORMALDEHYDE] = {ZIGBEE_ANALOG, 7, "Formaldehyde ppb"},
+};
+
+static const zigbee_sensor_profile_t s_profile = {
+    .manufacturer = "DIY-SEN6",
+    .model = "SEN6x-Router",
+    .measurements = s_measurements,
+    .count = SEN6X_VALUE_COUNT,
+    .interval_s = CONFIG_SEN6X_REPORT_INTERVAL,
+};
 
 static esp_err_t board_init(void)
 {
@@ -61,48 +83,35 @@ static void sensor_task(void *arg)
     sen6x_handle_t sensor = NULL;
     sen6x_monitor_t monitor;
     sen6x_monitor_init(&monitor);
-    sen6x_state_t published_state = SEN6X_STATE_COUNT;
-    sen6x_model_t published_model = SEN6X_MODEL_UNKNOWN;
-    int64_t published_at = 0;
-
-    vTaskDelay(pdMS_TO_TICKS(2000));
+    sen6x_state_t last_state = SEN6X_STATE_COUNT;
+    const sen6x_reading_t *reading = &monitor.reading;
     while (true) {
-        if (zigbee_router_is_ready()) {
-            zigbee_ota_confirm_running();
-        }
-        esp_err_t err = ESP_OK;
-        if (sensor == NULL) {
-            err = sen6x_create(&config, &sensor);
-        }
+        vTaskDelay(pdMS_TO_TICKS(2000));
         int64_t now = esp_timer_get_time();
+        esp_err_t err = sensor ? ESP_OK : sen6x_create(&config, &sensor);
         if (err == ESP_OK) {
             err = sen6x_monitor_poll(&monitor, sensor, now);
         } else {
             monitor.reading.state = SEN6X_STATE_ERROR;
         }
-        bool changed = published_state != monitor.reading.state || published_model != monitor.reading.model;
-        bool due = now - published_at >= (int64_t)CONFIG_SEN6X_REPORT_INTERVAL * 1000000;
-        bool refresh = zigbee_router_needs_refresh();
-        if ((changed || refresh || due) && zigbee_router_publish(&monitor.reading, changed || refresh)) {
-            if (changed) {
-                const sen6x_model_info_t *info = sen6x_model_info(monitor.reading.model);
-                ESP_LOGI(TAG, "Sensor %s, state %u, result %s", info != NULL ? info->name : "unknown",
-                         monitor.reading.state, esp_err_to_name(err));
-            }
-            published_state = monitor.reading.state;
-            published_model = monitor.reading.model;
-            published_at = now;
+
+        const sen6x_model_info_t *info = sen6x_model_info(reading->model);
+        if (reading->state != last_state) {
+            ESP_LOGI(TAG, "Sensor %s, state %u, result %s", info ? info->name : "unknown",
+                     reading->state, esp_err_to_name(err));
+            last_state = reading->state;
         }
-        vTaskDelay(pdMS_TO_TICKS(2000));
+        zigbee_router_publish(info ? reading->model : UINT8_MAX, reading->state, reading->sample.values, SEN6X_VALUE_COUNT);
     }
 }
 
 void app_main(void)
 {
+    ESP_LOGI(TAG, "Firmware %s", FIRMWARE_VERSION);
     ESP_ERROR_CHECK(zigbee_ota_init());
     ESP_ERROR_CHECK(board_init());
     ESP_ERROR_CHECK(nvs_flash_init());
-    ESP_ERROR_CHECK(zigbee_router_start());
+    ESP_ERROR_CHECK(zigbee_router_start(&s_profile));
     ESP_ERROR_CHECK(pairing_button_start());
     ESP_ERROR_CHECK(xTaskCreate(sensor_task, "sen6x_sensor", 4096, NULL, 4, NULL) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
 }

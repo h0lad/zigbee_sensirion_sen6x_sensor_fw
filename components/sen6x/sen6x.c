@@ -1,3 +1,4 @@
+#include <math.h>
 #include <stdlib.h>
 
 #include "driver/i2c_master.h"
@@ -107,15 +108,22 @@ esp_err_t sen6x_detect(sen6x_handle_t handle, sen6x_model_t *model)
     sen6x_model_t previous = handle->model;
     handle->model = SEN6X_MODEL_UNKNOWN;
     *model = SEN6X_MODEL_UNKNOWN;
-    ESP_RETURN_ON_ERROR(i2c_master_bus_reset(handle->bus), TAG, "Bus recovery failed");
     esp_err_t err = i2c_master_probe(handle->bus, SEN6X_I2C_ADDRESS, SEN6X_I2C_TIMEOUT_MS);
+    if (err == ESP_ERR_TIMEOUT) {
+        ESP_RETURN_ON_ERROR(i2c_master_bus_reset(handle->bus), TAG, "Bus recovery failed");
+        err = i2c_master_probe(handle->bus, SEN6X_I2C_ADDRESS, SEN6X_I2C_TIMEOUT_MS);
+    }
     if (err != ESP_OK) {
         return err;
     }
 
     uint16_t words[16];
     char name[32];
-    ESP_RETURN_ON_ERROR(read_words(handle, SEN6X_COMMAND_PRODUCT_NAME, words, 16), TAG, "Product identification failed");
+    err = read_words(handle, SEN6X_COMMAND_PRODUCT_NAME, words, 16);
+    if (err == ESP_ERR_INVALID_CRC) {
+        err = read_words(handle, SEN6X_COMMAND_PRODUCT_NAME, words, 16);
+    }
+    ESP_RETURN_ON_ERROR(err, TAG, "Product identification failed");
     for (unsigned i = 0; i < 16; i++) {
         name[i * 2] = words[i] >> 8;
         name[i * 2 + 1] = words[i] & 0xff;
@@ -146,10 +154,23 @@ esp_err_t sen6x_read(sen6x_handle_t handle, sen6x_sample_t *sample)
 
     uint16_t words[SEN6X_MAX_WORDS];
     ESP_RETURN_ON_ERROR(read_words(handle, SEN6X_COMMAND_DATA_READY, words, 1), TAG, "Data readiness failed");
-    if ((words[0] & 0xff) == 0) {
+    if (words[0] > 1) {
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+    if (words[0] == 0) {
         return ESP_ERR_NOT_FINISHED;
     }
     const sen6x_model_info_t *info = sen6x_model_info(handle->model);
     ESP_RETURN_ON_ERROR(read_words(handle, info->read_command, words, info->word_count), TAG, "Measurement failed");
-    return sen6x_decode_sample(handle->model, words, info->word_count, sample) ? ESP_OK : ESP_ERR_INVALID_RESPONSE;
+    sen6x_sample_t next;
+    if (!sen6x_decode_sample(handle->model, words, info->word_count, &next)) {
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+    for (unsigned i = 0; i < SEN6X_VALUE_COUNT; i++) {
+        if (isfinite(next.values[i])) {
+            *sample = next;
+            return ESP_OK;
+        }
+    }
+    return ESP_ERR_NOT_FINISHED;
 }
