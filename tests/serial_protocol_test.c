@@ -56,11 +56,17 @@ int main(int argc, char **argv) {
   sample.reading.sample.values[SEN6X_PM2_5] = 13.5f;
 
   if (argc == 2 && !strcmp(argv[1], "--stdio")) {
+    sample.reading.sample.values[SEN6X_HUMIDITY] = 45.5f;
+    for (unsigned i = SEN6X_PARTICLES_03_05; i <= SEN6X_PARTICLES_4_10; i++) {
+      sample.reading.sample.values[i] = i - SEN6X_PARTICLES_03_05;
+    }
+
     int ch;
     while ((ch = getchar()) != EOF) {
       const char *line = serial_process_byte(&parser, ch, &sample);
       if (line) {
-        printf("I (123) test log\nSEN6X deadbeef {}\n%s\n", line);
+        sample.poll++;
+        printf("I (123) test log\nSEN6X stale {}\n%s\n", line);
         fflush(stdout);
       }
     }
