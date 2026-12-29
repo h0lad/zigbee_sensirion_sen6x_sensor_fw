@@ -54,12 +54,22 @@ Non-overlapping bands in particles/cm³.
 
 ### Settings and diagnostics
 
+After updating the firmware and converter, restart Zigbee2MQTT and reconfigure the device.
+
+| `reporting_status` | When measurements are sent |
+| --- | --- |
+| `CYCLIC` | Every `report_interval` seconds, even if values stay the same |
+| `ADAPTIVE_LEARNING` | At the same interval while the sensor learns noise levels |
+| `ADAPTIVE` | On significant changes or at the heartbeat interval |
+
+Enabling adaptive reporting, changing the learning period or restarting the board starts a new learning period.
+
 | Property | Meaning |
 | --- | --- |
-| `adaptive_reporting` | On by default. Sample at 1 Hz and report significant changes. |
-| `report_learning_period` | Noise history, 5–120 min (default 60) |
-| `report_interval` | Routine minimum, 5–3600 s (default 30) |
-| `report_max_interval` | Heartbeat, 300–3600 s (default 3600) |
+| `adaptive_reporting` | Enable adaptive reporting (default on) or switch to cyclic reporting |
+| `report_learning_period` | Learning period and rolling noise history, 5–120 min (default 60) |
+| `report_interval` | Cyclic interval and adaptive minimum, 5–3600 s (default 30) |
+| `report_max_interval` | Adaptive heartbeat, 300–3600 s (default 3600) |
 | `auto_clean_interval` | 1–254 days of continuous measurement, 0 disables |
 | `manual_clean` | Send `START` while ready. Measurements pause for 10 s. |
 | `sensor_serial`, `sensor_firmware` | Module identity |
@@ -81,6 +91,8 @@ python3 tools/sen6x_cli.py --count 30 --interval 2 watch read > samples.jsonl
 | Inspect | `help`, `ping`, `info`, `read`, `mass`, `router`, `settings`, `reporting` |
 | Configure | `set adaptive_reporting 1`, `set report_max_interval 1800`, `set auto_clean_interval 7` |
 | Control | `clean`, `publish`, `pair` |
+
+Use `watch router` over USB for network diagnostics and OTA progress. During a download, `ota_received` counts bytes of the complete Zigbee image, including its header. Compare it with `ota_total`.
 
 ## Zigbee OTA
 
