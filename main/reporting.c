@@ -58,7 +58,7 @@ static float learned_noise(const report_channel_t *c, unsigned capacity) {
 
 static bool observe(report_channel_t *c, unsigned capacity, uint32_t window,
                     float value) {
-  if (!c->count) {
+  if (!c->count && !c->history) {
     c->window = window;
     c->previous = NAN;
     c->stats.noise = NAN;
@@ -83,6 +83,7 @@ static bool observe(report_channel_t *c, unsigned capacity, uint32_t window,
     if (complete) {
       c->stats.current = current;
     } else {
+      c->stats.current = value;
       c->confirmations = 0;
     }
 
@@ -111,15 +112,21 @@ float reporting_update(report_channel_t *c, sen6x_value_t field,
   *send = c->pending;
 
   if (!available) {
-    c->count = c->history = 0;
+    c->count = 0;
+    c->previous = NAN;
     c->confirmations = 0;
-    s->current = s->noise = s->threshold = NAN;
+    s->current = s->threshold = NAN;
+    if (!c->history) {
+      s->noise = NAN;
+    }
     return NAN;
   }
 
   if (!c->count || !config->adaptive) {
     s->current = value;
-    s->noise = NAN;
+    if (!config->adaptive) {
+      s->noise = NAN;
+    }
   }
 
   bool complete =
@@ -159,7 +166,9 @@ float reporting_update(report_channel_t *c, sen6x_value_t field,
     }
   }
 
-  *send = abs(c->confirmations) >= 3 && age >= config->minimum_s;
+  bool urgent =
+      config->adaptive && fabsf(s->current - reference) >= 3 * s->threshold;
+  *send = abs(c->confirmations) >= 3 && (urgent || age >= config->minimum_s);
   return *send ? s->current : value;
 }
 

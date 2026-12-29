@@ -55,12 +55,26 @@ static void test_learning(void) {
   }
   assert(fabsf(c.stats.noise - 1.4826f / sqrtf(2)) < 0.001f);
   assert(fabsf(c.stats.threshold - 3.5f * c.stats.noise) < 0.001f);
-  for (unsigned i = 301; i <= 660; i++) {
+  float noise = c.stats.noise;
+  assert(poll(&c, SEN6X_PARTICLES_03_05, 301, NAN));
+  assert(poll(&c, SEN6X_PARTICLES_03_05, 302, 20));
+  assert(c.stats.noise == noise);
+  for (unsigned i = 303; i <= 660; i++) {
     poll(&c, SEN6X_PARTICLES_03_05, i, 40);
   }
   assert(c.stats.noise == 0);
   assert(poll(&c, SEN6X_PARTICLES_03_05, 9000, 40));
   assert(isnan(c.stats.noise));
+}
+
+static void test_urgent_change(void) {
+  report_channel_t c = {0};
+  assert(poll(&c, SEN6X_CO2, 0, 500));
+  for (unsigned t = 1; t < 10; t++) {
+    assert(!poll(&c, SEN6X_CO2, t, 900));
+  }
+  assert(poll(&c, SEN6X_CO2, 10, 900));
+  assert(c.stats.last == 900);
 }
 
 static void test_retry_and_fixed(void) {
@@ -83,5 +97,6 @@ int main(void) {
   test_stable();
   test_changes();
   test_learning();
+  test_urgent_change();
   test_retry_and_fixed();
 }
