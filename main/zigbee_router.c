@@ -365,7 +365,8 @@ static esp_err_t execute_router_command_locked(router_command_t command,
   case ROUTER_DIAGNOSTICS:
     reply->statistics = router_diagnostics_collect(
         network_state(), s_commissioning_attempts, s_last_network_status);
-    reply->ota_phase = zigbee_ota_phase();
+    reply->ota_phase =
+        zigbee_ota_progress(&reply->ota_received, &reply->ota_total);
     reply->reporting_status = s_mode;
     break;
   case ROUTER_SETTINGS:

@@ -42,11 +42,13 @@ static int64_t s_next_query = OTA_QUERY_RETRY_US;
 static int64_t s_last_progress;
 static uint8_t s_endpoint;
 
-const char *zigbee_ota_phase(void) {
+const char *zigbee_ota_progress(uint32_t *received, uint32_t *total) {
   static const char *const names[] = {
       "idle",     "offered",  "downloading",
       "verified", "approved", "restart_pending",
   };
+  *received = s_image.received;
+  *total = s_image.total_size;
   return s_boot_confirmed ? names[s_phase] : "validating";
 }
 
@@ -140,8 +142,9 @@ static bool write_image(void *context, const uint8_t *data, size_t size) {
   esp_err_t err = esp_ota_write(s_handle, data, size);
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "Flash write failed: %s", esp_err_to_name(err));
+  } else if (s_image.received == OTA_PREFIX_SIZE) {
+    ESP_LOGI(TAG, "First OTA payload written to flash");
   }
-
   return err == ESP_OK;
 }
 
@@ -352,7 +355,8 @@ void zigbee_ota_poll(bool online, int64_t now) {
   }
 
   if (s_phase != OTA_IDLE && now - s_last_progress >= OTA_IDLE_TIMEOUT_US) {
-    ESP_LOGW(TAG, "OTA transfer timed out");
+    ESP_LOGW(TAG, "OTA transfer timed out after %lu/%lu bytes",
+             s_image.received, s_image.total_size);
     discard_update();
     s_next_query = now + OTA_QUERY_RETRY_US;
   }

@@ -322,6 +322,9 @@ static void download(bool success) {
     }
 
     offset += count;
+    uint32_t received, total;
+    assert(!strcmp(zigbee_ota_progress(&received, &total), "downloading"));
+    assert(received == offset && total == FILE_SIZE);
   }
 
   assert(s_written_size == PAYLOAD_SIZE &&
@@ -519,6 +522,9 @@ static void test_timeout(void) {
   zigbee_ota_poll(false, 179999999);
   assert(s_abort_count == 0);
   zigbee_ota_poll(false, 180000000);
+  uint32_t received, total;
+  assert(!strcmp(zigbee_ota_progress(&received, &total), "idle"));
+  assert(!received && !total);
   assert(s_abort_count == 1 && s_boot == &s_running);
   zigbee_ota_poll(true, 240000000);
   assert(s_query_count == 1);
