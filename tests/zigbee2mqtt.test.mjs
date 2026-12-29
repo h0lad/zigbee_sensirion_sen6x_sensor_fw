@@ -178,7 +178,11 @@ test(
 
           assert.equal(report.config[0].minimumReportInterval, 30);
           assert.equal(report.config[0].maximumReportInterval, 300);
-          if (report.cluster === 'msCO2') {
+          if (report.cluster === 'msTemperatureMeasurement') {
+            assert.equal(report.config[0].reportableChange, 30);
+          } else if (report.cluster === 'msRelativeHumidity') {
+            assert.equal(report.config[0].reportableChange, 200);
+          } else if (report.cluster === 'msCO2') {
             assert.equal(report.config[0].reportableChange, 0.00005);
           }
         }

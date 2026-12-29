@@ -43,14 +43,14 @@ const measurements =
         property : 'temperature',
         scale : 0.01,
         invalid : -32768,
-        change : 50
+        change : 30
       },
       {
         cluster : 'msRelativeHumidity',
         property : 'humidity',
         scale : 0.01,
         invalid : 65535,
-        change : 100
+        change : 200
       },
       {
         cluster : 'msCO2',
