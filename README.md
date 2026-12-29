@@ -42,7 +42,7 @@ idf.py -p /dev/ttyACM0 flash monitor
 
 ### Particle counts
 
-Non-overlapping bands in particles/cm³ from [SEN6x command 0x0316](https://sensirion.com/media/documents/FAFC548D/6AC50BC5/PS_DS_SEN6x.pdf#page=36).
+Non-overlapping bands in particles/cm³.
 
 | Diameter (µm) | Property | Endpoint |
 | --- | --- | --- |
@@ -53,8 +53,6 @@ Non-overlapping bands in particles/cm³ from [SEN6x command 0x0316](https://sens
 | 4–10 | `particles_4_10` | 12 |
 
 ### Settings and diagnostics
-
-After upgrading firmware and converter, reconfigure the device in Zigbee2MQTT.
 
 | Property | Meaning |
 | --- | --- |
@@ -69,8 +67,6 @@ After upgrading firmware and converter, reconfigure the device in Zigbee2MQTT.
 | `fan_speed_warning`, `sensor_errors` | Current fan warning and latched faults |
 
 ## USB console
-
-Close `idf.py monitor` first. Serial terminal settings are 115200 baud, 8N1, no flow control.
 
 ```sh
 python3 -m pip install pyserial==3.5
@@ -97,4 +93,6 @@ ota:
   zigbee_ota_override_index_location: https://github.com/h0lad/zigbee_sensirion_sen6x_router_sensor/releases/latest/download/index.json
 ```
 
+
+## License
 [AGPLv3](LICENSE) with [Espressif SDK linking exception](LICENSE-EXCEPTION)
