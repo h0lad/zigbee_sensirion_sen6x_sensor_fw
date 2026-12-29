@@ -26,6 +26,7 @@ typedef struct {
   uint16_t interval_s;
 } zigbee_sensor_profile_t;
 
+uint16_t zigbee_sensor_report_interval(uint16_t fallback);
 bool zigbee_sensor_poll_cleaning(uint8_t *interval_days);
 
 void zigbee_sensor_register(const zigbee_sensor_profile_t *profile);

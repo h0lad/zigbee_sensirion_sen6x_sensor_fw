@@ -47,8 +47,8 @@ test('all sensor variants expose their available measurements', () => {
     SEN6x : [
       'temperature', 'humidity', 'co2', 'voc_index', 'nox_index',
       'formaldehyde', 'particles_03_05', 'particles_05_1', 'particles_1_25',
-      'particles_25_4', 'particles_4_10', 'auto_clean_interval', 'manual_clean',
-      'sensor_model', 'sensor_status'
+      'particles_25_4', 'particles_4_10', 'report_interval',
+      'auto_clean_interval', 'manual_clean', 'sensor_model', 'sensor_status'
     ],
   };
 
@@ -250,6 +250,60 @@ test(
                        {sensor_model : 'SEN68', co2 : null});
       assert.equal(report({sensorState : 0}).sensor_model, null);
       assert.equal(report({sensorState : 3}).sensor_model, null);
+    });
+
+test(
+    'report interval validates, verifies and configures all measurement endpoints',
+    async () => {
+      const definition = definitions.at(-1);
+      const control = definition.toZigbee.find(
+          (entry) => entry.key.includes('report_interval'));
+      const reports = [];
+      let actual;
+      const device = {
+        getEndpoint : (id) => ({
+          write : async (cluster, data) => {
+            assert.equal(id, 1);
+            assert.equal(cluster, 'sen6xSensor');
+            actual = data.reportInterval;
+          },
+          read : async () => ({reportInterval : actual}),
+          configureReporting : async (cluster, [ config ]) =>
+              reports.push(config),
+        })
+      };
+      const set = (value) =>
+          control.convertSet(null, 'report_interval', value, {device});
+
+      for (const invalid of [4, 3601, 5.5, '30', null]) {
+        await assert.rejects(set(invalid));
+      }
+
+      assert.equal(actual, undefined);
+
+      const unconfirmed = {
+        getEndpoint : () => ({
+          write : async () => {},
+          read : async () => ({reportInterval : 30})
+        })
+      };
+      await assert.rejects(control.convertSet(null, 'report_interval', 60,
+                                              {device : unconfirmed}),
+                           /did not confirm/);
+
+      for (const seconds of [5, 3600]) {
+        reports.length = 0;
+        await set(seconds);
+        assert.equal(receive(definition, 'sen6xSensor', {
+                       reportInterval : actual
+                     }).report_interval,
+                     seconds);
+        assert.equal(reports.length, 11);
+        assert.ok(
+            reports.every((entry) => entry.minimumReportInterval === seconds &&
+                                     entry.maximumReportInterval ===
+                                         Math.max(300, seconds * 2)));
+      }
     });
 
 test('automatic cleaning accepts whole days and reads back the device setting',

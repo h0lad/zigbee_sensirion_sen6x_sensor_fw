@@ -1,3 +1,5 @@
+#include <string.h>
+
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "zigbee_common.h"
@@ -22,6 +24,7 @@
 static const char *TAG = "zigbee_router";
 
 static const zigbee_sensor_profile_t *s_profile;
+static uint16_t s_report_interval_s;
 
 static EventGroupHandle_t s_events;
 static router_retry_t s_retry;
@@ -271,6 +274,7 @@ esp_err_t zigbee_router_start(const zigbee_sensor_profile_t *profile) {
                       ESP_ERR_INVALID_ARG, TAG, "Incomplete sensor profile");
 
   s_profile = profile;
+  s_report_interval_s = profile->interval_s;
 
   s_events = xEventGroupCreate();
   ESP_RETURN_ON_FALSE(s_events != NULL, ESP_ERR_NO_MEM, TAG,
@@ -292,11 +296,12 @@ static bool controls_ready(void) {
          (xEventGroupGetBits(s_events) & ROUTER_FRAMEWORK_READY) != 0;
 }
 
-bool zigbee_router_poll_cleaning(uint8_t *interval_days) {
+bool zigbee_router_poll_settings(uint8_t *interval_days) {
   if (!controls_ready() || !esp_zigbee_lock_acquire(pdMS_TO_TICKS(100))) {
     return false;
   }
 
+  s_report_interval_s = zigbee_sensor_report_interval(s_report_interval_s);
   bool requested = zigbee_sensor_poll_cleaning(interval_days);
 
   esp_zigbee_lock_release();
@@ -338,7 +343,8 @@ void zigbee_router_publish(const sen6x_reading_t *reading) {
   static uint8_t last_state = UINT8_MAX;
   static uint8_t last_particle_status = UINT8_MAX;
   static uint32_t last_status = UINT32_MAX;
-  static int64_t next_update;
+  static int64_t last_update;
+  static sen6x_identity_t last_identity;
 
   if (!s_events || !initialized() || !reading ||
       s_profile->count != SEN6X_ZIGBEE_VALUE_COUNT) {
@@ -349,13 +355,16 @@ void zigbee_router_publish(const sen6x_reading_t *reading) {
   uint8_t state = reading->state;
   uint32_t device_status = reading->device_status;
 
-  bool changed = model != last_model || state != last_state;
+  bool changed = model != last_model || state != last_state ||
+                 reading->identity.firmware != last_identity.firmware ||
+                 strcmp(reading->identity.serial, last_identity.serial) != 0;
 
   int64_t now = esp_timer_get_time();
   uint8_t particle_status = sen6x_particle_status(reading);
 
   if (!changed && device_status == last_status &&
-      particle_status == last_particle_status && now < next_update &&
+      particle_status == last_particle_status &&
+      now - last_update < (int64_t)s_report_interval_s * 1000000 &&
       !(xEventGroupGetBits(s_events) & ROUTER_REFRESH)) {
     return;
   }
@@ -374,11 +383,12 @@ void zigbee_router_publish(const sen6x_reading_t *reading) {
                        &reading->sample.values[SEN6X_FIRST_ZIGBEE_VALUE],
                        online, changed || refresh);
 
+  last_identity = reading->identity;
   last_particle_status = particle_status;
   last_status = device_status;
   last_model = model;
   last_state = state;
-  next_update = now + (int64_t)s_profile->interval_s * 1000000;
+  last_update = now;
 
   esp_zigbee_lock_release();
 }

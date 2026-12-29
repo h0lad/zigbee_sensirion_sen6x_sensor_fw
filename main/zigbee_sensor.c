@@ -103,7 +103,7 @@ measurement_cluster(zigbee_measurement_type_t type) {
   }
 }
 
-static void add_status_cluster(ezb_af_ep_desc_t endpoint) {
+static void add_status_cluster(ezb_af_ep_desc_t endpoint, uint16_t interval_s) {
   const ezb_zcl_custom_cluster_config_t status_config = {
       .cluster_id = SENSOR_STATUS_CLUSTER};
   ezb_zcl_cluster_desc_t status = ezb_zcl_custom_create_cluster_desc(
@@ -147,6 +147,11 @@ static void add_status_cluster(ezb_af_ep_desc_t endpoint) {
       status, SENSOR_PARTICLE_STATUS_ATTRIBUTE, EZB_ZCL_ATTR_TYPE_ENUM8, access,
       &particle_status));
 
+  check_zigbee(ezb_zcl_custom_cluster_desc_add_attr(
+      status, SENSOR_REPORT_INTERVAL_ATTRIBUTE, EZB_ZCL_ATTR_TYPE_UINT16,
+      EZB_ZCL_ATTR_ACCESS_READ_WRITE | EZB_ZCL_ATTR_ACCESS_PERSISTENT,
+      &interval_s));
+
   if (ezb_zcl_cluster_get_attr_desc(status,
                                     EZB_ZCL_ATTR_GLOBAL_CLUSTER_REVISION_ID,
                                     EZB_ZCL_STD_MANUF_CODE) == NULL) {
@@ -157,6 +162,19 @@ static void add_status_cluster(ezb_af_ep_desc_t endpoint) {
 
   router_diagnostics_add_attributes(status);
   add_cluster(endpoint, status);
+}
+
+uint16_t zigbee_sensor_report_interval(uint16_t fallback) {
+  ezb_zcl_attr_desc_t attr = ezb_zcl_get_attr_desc(
+      SENSOR_ENDPOINT, SENSOR_STATUS_CLUSTER, EZB_ZCL_CLUSTER_SERVER,
+      SENSOR_REPORT_INTERVAL_ATTRIBUTE, EZB_ZCL_STD_MANUF_CODE);
+  uint16_t seconds;
+  if (!attr || ezb_zcl_attr_desc_get_value(attr, &seconds) != EZB_ERR_NONE ||
+      seconds < 5 || seconds > 3600) {
+    return fallback;
+  }
+
+  return seconds;
 }
 
 bool zigbee_sensor_poll_cleaning(uint8_t *interval_days) {
@@ -224,7 +242,7 @@ void zigbee_sensor_register(const zigbee_sensor_profile_t *profile) {
     }
   }
 
-  add_status_cluster(endpoint);
+  add_status_cluster(endpoint, profile->interval_s);
   check_zigbee(ezb_af_device_add_endpoint_desc(device, endpoint));
 
   for (size_t i = 0; i < profile->count; i++) {

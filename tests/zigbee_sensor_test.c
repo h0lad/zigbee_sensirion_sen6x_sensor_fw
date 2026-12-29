@@ -10,17 +10,27 @@ static int16_t s_temperature;
 static unsigned s_reports;
 static uint8_t s_clean;
 static uint8_t s_interval;
+static uint16_t s_seconds;
 
 ezb_zcl_attr_desc_t ezb_zcl_get_attr_desc(uint8_t endpoint, uint16_t cluster,
                                           uint8_t role, uint16_t attribute,
                                           uint16_t manufacturer) {
   assert(endpoint == 1 && cluster == 0xfc00 && role == EZB_ZCL_CLUSTER_SERVER);
+  if (attribute == 7) {
+    return &s_seconds;
+  }
+
   assert((attribute == 3 || attribute == 4) &&
          manufacturer == EZB_ZCL_STD_MANUF_CODE);
   return attribute == 3 ? &s_clean : &s_interval;
 }
 
 ezb_err_t ezb_zcl_attr_desc_get_value(ezb_zcl_attr_desc_t attr, void *value) {
+  if (attr == &s_seconds) {
+    *(uint16_t *)value = s_seconds;
+    return EZB_ERR_NONE;
+  }
+
   *(uint8_t *)value = *(uint8_t *)attr;
   return EZB_ERR_NONE;
 }
@@ -75,6 +85,15 @@ ezb_zcl_report_attr_cmd_req(const ezb_zcl_report_attr_cmd_t *command) {
 int main(void) {
   const char serial[32] = "A9";
   zigbee_sensor_identity(serial, 0x0211, false);
+
+  s_seconds = 4;
+  assert(zigbee_sensor_report_interval(30) == 30);
+  s_seconds = 5;
+  assert(zigbee_sensor_report_interval(30) == 5);
+  s_seconds = 3600;
+  assert(zigbee_sensor_report_interval(30) == 3600);
+  s_seconds = 3601;
+  assert(zigbee_sensor_report_interval(30) == 30);
 
   uint8_t days = 0;
   s_interval = 7;
