@@ -348,6 +348,33 @@ static void test_co2_conditioning(sen6x_handle_t sensor) {
   assert(!monitor.clean_requested && s_cleans == 2);
 }
 
+static void test_scheduled_cleaning(sen6x_handle_t sensor) {
+  const int64_t day = 86400000000LL;
+  sen6x_monitor_t monitor;
+  sen6x_monitor_init(&monitor);
+  s_product = "SEN62";
+  s_read_command = 0x04a3;
+  s_measurement_words = 6;
+  s_clean_error = false;
+  s_now = 0;
+  unsigned cleans = s_cleans;
+  assert(sen6x_monitor_poll(&monitor, sensor, 0) == ESP_OK);
+  assert(sen6x_monitor_poll(&monitor, sensor, day) == ESP_OK);
+
+  monitor.clean_interval_days = 2;
+  assert(sen6x_monitor_poll(&monitor, sensor, 2 * day - 1) == ESP_OK);
+  assert(s_cleans == cleans);
+
+  s_now = 2 * day;
+  assert(sen6x_monitor_poll(&monitor, sensor, s_now) == ESP_ERR_NOT_FINISHED);
+  assert_unavailable(&monitor, SEN6X_STATE_CLEANING);
+
+  s_now += 10000000;
+  assert(sen6x_monitor_poll(&monitor, sensor, s_now) == ESP_OK);
+  assert(sen6x_monitor_poll(&monitor, sensor, s_now + day) == ESP_OK);
+  assert(s_cleans == cleans + 1);
+}
+
 int main(void) {
   const sen6x_config_t config = {.sda_gpio = 18, .scl_gpio = 20};
   sen6x_handle_t sensor;
@@ -423,6 +450,7 @@ int main(void) {
   assert(sen6x_detect(sensor, NULL) == ESP_ERR_INVALID_ARG);
   test_sensor_changes(sensor);
   test_co2_conditioning(sensor);
+  test_scheduled_cleaning(sensor);
 
   sen6x_delete(sensor);
   puts("SEN6x driver detection tests passed");

@@ -30,6 +30,8 @@ typedef struct {
   int64_t restart_after_us;
 
   bool clean_requested;
+  uint8_t clean_interval_days;
+  int64_t measurement_started_us;
 } sen6x_monitor_t;
 
 void sen6x_monitor_init(sen6x_monitor_t *monitor);

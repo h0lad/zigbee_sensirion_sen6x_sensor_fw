@@ -4,6 +4,7 @@
 #define SEN6X_SAMPLE_TIMEOUT_US 10000000
 #define SEN6X_CO2_CONDITIONING_US 24000000
 #define SEN6X_FAN_CLEANING_US 10000000
+#define MICROSECONDS_PER_DAY 86400000000LL
 
 void sen6x_monitor_init(sen6x_monitor_t *monitor) {
   *monitor = (sen6x_monitor_t){
@@ -74,16 +75,22 @@ esp_err_t sen6x_monitor_poll(sen6x_monitor_t *monitor, sen6x_handle_t sensor,
       return sensor_failed(monitor, err);
     }
 
+    monitor->measurement_started_us = esp_timer_get_time();
     if (needs_co2_conditioning) {
       monitor->restart_after_us =
-          esp_timer_get_time() + SEN6X_CO2_CONDITIONING_US;
+          monitor->measurement_started_us + SEN6X_CO2_CONDITIONING_US;
     }
 
     monitor->measuring = true;
     monitor->last_sample_us = now_us;
   }
 
-  if (monitor->clean_requested && now_us >= monitor->restart_after_us) {
+  bool scheduled = monitor->clean_interval_days &&
+                   monitor->reading.state == SEN6X_STATE_READY &&
+                   now_us - monitor->measurement_started_us >=
+                       monitor->clean_interval_days * MICROSECONDS_PER_DAY;
+  if ((monitor->clean_requested || scheduled) &&
+      now_us >= monitor->restart_after_us) {
     monitor->clean_requested = false;
     monitor->measuring = false;
 
