@@ -52,9 +52,14 @@ Non-overlapping bands in particles/cm³ from [SEN6x command 0x0316](https://sens
 
 ### Settings and diagnostics
 
+After upgrading firmware and converter, reconfigure the device in Zigbee2MQTT.
+
 | Property | Meaning |
 | --- | --- |
-| `report_interval` | Minimum reporting interval of 5–3600 s, default 30 s |
+| `adaptive_reporting` | On by default. Sample at 1 Hz and report significant changes. |
+| `report_learning_period` | Noise history, 5–120 min (default 60) |
+| `report_interval` | Routine minimum, 5–3600 s (default 30) |
+| `report_max_interval` | Heartbeat, 300–3600 s (default 3600) |
 | `auto_clean_interval` | 1–254 days of continuous measurement, 0 disables |
 | `manual_clean` | Send `START` while ready. Measurements pause for 10 s. |
 | `sensor_serial`, `sensor_firmware` | Module identity |
@@ -75,11 +80,9 @@ python3 tools/sen6x_cli.py --count 30 --interval 2 watch read > samples.jsonl
 
 | Task | Shell commands |
 | --- | --- |
-| Inspect | `help`, `ping`, `info`, `read`, `mass`, `router`, `settings` |
-| Configure | `set report_interval 60`, `set auto_clean_interval 7` |
+| Inspect | `help`, `ping`, `info`, `read`, `mass`, `router`, `settings`, `reporting` |
+| Configure | `set adaptive_reporting 1`, `set report_max_interval 1800`, `set auto_clean_interval 7` |
 | Control | `clean`, `publish`, `pair` |
-
-After changing `report_interval` over USB, reconfigure the device in Zigbee2MQTT.
 
 ## Zigbee OTA
 
