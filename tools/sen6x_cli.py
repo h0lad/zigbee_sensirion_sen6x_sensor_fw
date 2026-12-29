@@ -231,8 +231,10 @@ def parse_arguments():
     parser = argparse.ArgumentParser(
         description="USB test client for the SEN6x Zigbee router. Requires pyserial 3.5.",
         epilog=(
-            "Commands: ports, shell (default), check, watch [read|mass|router], help, ping, info, read, mass, "
-            "router, settings, set report_interval SECONDS, set auto_clean_interval DAYS, clean, publish, pair"
+            "Commands: ports, shell (default), check, watch [read|mass|router|reporting], help, ping, info, read, mass, "
+            "router, reporting, settings, set adaptive_reporting 0|1, set report_interval SECONDS, "
+            "set report_max_interval SECONDS, set report_learning_period MINUTES, "
+            "set auto_clean_interval DAYS, clean, publish, pair"
         ),
     )
     parser.add_argument(
@@ -271,8 +273,14 @@ def parse_arguments():
 
     if args.count < 0:
         parser.error("--count cannot be negative")
-    if words[0] == "watch" and words[1:] not in ([], ["read"], ["mass"], ["router"]):
-        parser.error("watch accepts read, mass or router")
+    if words[0] == "watch" and words[1:] not in (
+        [],
+        ["read"],
+        ["mass"],
+        ["router"],
+        ["reporting"],
+    ):
+        parser.error("watch accepts read, mass, router or reporting")
 
     return args, words
 

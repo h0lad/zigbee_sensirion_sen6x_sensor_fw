@@ -70,13 +70,37 @@ class SerialClientPseudoTerminalTest(unittest.TestCase):
         self.cli("set", "report_interval", "1", code=1)
         self.cli("set", "auto_clean_interval", "7\npair", code=1)
 
+        self.cli("set", "adaptive_reporting", "0")
+        self.cli("set", "report_max_interval", "1800")
+        self.cli("set", "report_learning_period", "45")
+
         self.assertEqual(
             json.loads(self.cli("settings").stdout),
-            {"ok": True, "report_interval": 120, "auto_clean_interval": 7},
+            {
+                "ok": True,
+                "report_interval": 120,
+                "auto_clean_interval": 7,
+                "adaptive_reporting": False,
+                "report_max_interval": 1800,
+                "report_learning_period": 45,
+            },
         )
 
         self.assertTrue(json.loads(self.cli("clean").stdout)["queued"])
         self.assertIn("wrong_state", self.cli("pair", code=1).stderr)
+
+    def test_reporting(self):
+        data = json.loads(self.cli("watch", "reporting", "--count", "1").stdout)[
+            "reporting"
+        ]
+
+        self.assertEqual(len(data), 11)
+        self.assertEqual(
+            data["temperature"],
+            {"value": 20.1, "noise": 0.02, "threshold": 0.3, "last": 20, "age_s": 7},
+        )
+        self.assertIsNone(data["humidity"]["last"])
+        self.assertNotIn("pm25", data)
 
     def test_shell_and_smoke_test(self):
         run = self.cli("shell", stdin="ping\nbad\ninfo\nexit\n")

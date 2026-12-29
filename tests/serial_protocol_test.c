@@ -5,7 +5,7 @@
 #include "serial_protocol.h"
 #include "zigbee_router.h"
 
-static uint16_t s_report = 30;
+static report_config_t s_config = {true, 30, 3600, 60};
 static uint8_t s_clean_days;
 static unsigned s_actions;
 
@@ -15,14 +15,20 @@ esp_err_t zigbee_router_command(router_command_t cmd, uint16_t value,
                                 router_reply_t *reply) {
   s_actions++;
   if (cmd == ROUTER_SET_REPORT) {
-    s_report = value;
+    s_config.minimum_s = value;
+  } else if (cmd == ROUTER_SET_MAXIMUM) {
+    s_config.maximum_s = value;
+  } else if (cmd == ROUTER_SET_ADAPTIVE) {
+    s_config.adaptive = value;
+  } else if (cmd == ROUTER_SET_LEARNING) {
+    s_config.learning_minutes = value;
   } else if (cmd == ROUTER_SET_CLEANING) {
     s_clean_days = value;
   } else if (cmd == ROUTER_PAIR) {
     return ESP_ERR_INVALID_STATE;
   }
 
-  reply->report_seconds = s_report;
+  reply->reporting = s_config;
   reply->clean_days = s_clean_days;
   reply->ota_phase = "idle";
   reply->statistics.network_state = 1;
@@ -50,6 +56,8 @@ int main(int argc, char **argv) {
   sample.reading.state = SEN6X_STATE_READY;
   sample.sample_us = 12000000;
   sample.poll = 7;
+  sample.reporting[SEN6X_TEMPERATURE - REPORT_FIRST] =
+      (report_stats_t){20.1f, 0.02f, 0.3f, 20, 5, true};
   sen6x_sample_clear(&sample.reading.sample);
   sample.reading.sample.values[SEN6X_TEMPERATURE] = -3.25f;
   sample.reading.sample.values[SEN6X_PARTICLES_03_05] = 0;
@@ -95,6 +103,11 @@ int main(int argc, char **argv) {
   assert(!serial_process_byte(&parser, 0, &sample));
   assert(strstr(request("clean", &sample), "invalid_line"));
   assert(!serial_process_byte(&parser, '\r', &sample));
+  assert(strstr(request("set adaptive_reporting 2", NULL), "invalid_setting"));
+  assert(
+      strstr(request("set report_learning_period 4", NULL), "invalid_setting"));
+  assert(
+      strstr(request("set report_max_interval 3601", NULL), "invalid_setting"));
   assert(s_actions == 0);
 
   assert(strstr(request("set report_interval 60", NULL),

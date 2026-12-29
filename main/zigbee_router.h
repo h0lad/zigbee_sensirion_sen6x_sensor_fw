@@ -14,6 +14,9 @@ typedef enum {
   ROUTER_SETTINGS,
   ROUTER_SET_REPORT,
   ROUTER_SET_CLEANING,
+  ROUTER_SET_ADAPTIVE,
+  ROUTER_SET_MAXIMUM,
+  ROUTER_SET_LEARNING,
 
   ROUTER_CLEAN,
   ROUTER_PUBLISH,
@@ -23,7 +26,7 @@ typedef enum {
 typedef struct {
   router_statistics_t statistics;
   const char *ota_phase;
-  uint16_t report_seconds;
+  report_config_t reporting;
   uint8_t clean_days;
 } router_reply_t;
 
@@ -37,4 +40,5 @@ void zigbee_router_pair(void);
 void zigbee_router_reset(void);
 
 bool zigbee_router_adaptive(void);
+void zigbee_router_reporting(report_stats_t stats[REPORT_COUNT]);
 void zigbee_router_publish(const sen6x_reading_t *reading, bool fresh);

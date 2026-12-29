@@ -154,6 +154,48 @@ static int error_json(char *out, size_t size, const char *error) {
   return snprintf(out, size, "{\"ok\":false,\"error\":\"%s\"}", error);
 }
 
+static const char *json_number(char buffer[24], float value) {
+  if (!isfinite(value)) {
+    return "null";
+  }
+  snprintf(buffer, 24, "%.7g", value);
+  return buffer;
+}
+
+static int reporting_json(char *out, size_t size,
+                          const serial_snapshot_t *snapshot) {
+  uint32_t now = esp_timer_get_time() / 1000000;
+  int used = snprintf(out, size, "{\"ok\":true,\"reporting\":{");
+  for (unsigned i = 0; i < REPORT_COUNT; i++) {
+    const report_stats_t *s = &snapshot->reporting[i];
+    char current[24], noise[24], threshold[24], last[24], age[16] = "null";
+    if (s->sent) {
+      snprintf(age, sizeof(age), "%" PRIu32, now - s->sent_s);
+    }
+
+    if (used < 0 || (size_t)used >= size) {
+      return -1;
+    }
+    int n =
+        snprintf(out + used, size - used,
+                 "%s\"%s\":{\"value\":%s,\"noise\":%s,\"threshold\":%s,"
+                 "\"last\":%s,\"age_s\":%s}",
+                 i ? "," : "", fields[REPORT_FIRST + i],
+                 json_number(current, s->current), json_number(noise, s->noise),
+                 json_number(threshold, s->threshold),
+                 json_number(last, s->sent ? s->last : NAN), age);
+    if (n < 0) {
+      return -1;
+    }
+    used += n;
+  }
+  if ((size_t)used + 3 > size) {
+    return -1;
+  }
+  memcpy(out + used, "}}", 3);
+  return used + 2;
+}
+
 static int execute(char *out, size_t size, char *cmd,
                    const serial_snapshot_t *snapshot) {
   if (!strcmp(cmd, "ping")) {
@@ -164,7 +206,11 @@ static int execute(char *out, size_t size, char *cmd,
     return snprintf(out, size,
                     "{\"ok\":true,\"commands\":[\"ping\",\"help\",\"info\","
                     "\"read\",\"mass\","
-                    "\"router\",\"settings\",\"set report_interval "
+                    "\"router\",\"reporting\",\"settings\","
+                    "\"set adaptive_reporting 0..1\","
+                    "\"set report_max_interval 300..3600\","
+                    "\"set report_learning_period 5..120\","
+                    "\"set report_interval "
                     "5..3600\",\"set auto_clean_interval 0..254\","
                     "\"clean\",\"publish\",\"pair\"]}");
   }
@@ -179,6 +225,11 @@ static int execute(char *out, size_t size, char *cmd,
 
   if (!strcmp(cmd, "read") || !strcmp(cmd, "mass")) {
     return snapshot ? sensor_json(out, size, snapshot, !strcmp(cmd, "mass"))
+                    : error_json(out, size, "no_poll_yet");
+  }
+
+  if (!strcmp(cmd, "reporting")) {
+    return snapshot ? reporting_json(out, size, snapshot)
                     : error_json(out, size, "no_poll_yet");
   }
 
@@ -210,6 +261,14 @@ static int execute(char *out, size_t size, char *cmd,
 
     if (!strcmp(cmd + 4, "report_interval") && value >= 5 && value <= 3600) {
       action = ROUTER_SET_REPORT;
+    } else if (!strcmp(cmd + 4, "adaptive_reporting") && value <= 1) {
+      action = ROUTER_SET_ADAPTIVE;
+    } else if (!strcmp(cmd + 4, "report_max_interval") && value >= 300 &&
+               value <= 3600) {
+      action = ROUTER_SET_MAXIMUM;
+    } else if (!strcmp(cmd + 4, "report_learning_period") && value >= 5 &&
+               value <= REPORT_MAX_MINUTES) {
+      action = ROUTER_SET_LEARNING;
     } else if (!strcmp(cmd + 4, "auto_clean_interval") && value <= 254) {
       action = ROUTER_SET_CLEANING;
     } else {
@@ -232,17 +291,24 @@ static int execute(char *out, size_t size, char *cmd,
     return network_json(out, size, &reply);
   }
 
-  if (action == ROUTER_SETTINGS || action == ROUTER_SET_REPORT ||
-      action == ROUTER_SET_CLEANING) {
-    if ((action == ROUTER_SET_REPORT && reply.report_seconds != value) ||
+  if (action == ROUTER_SETTINGS || !strncmp(cmd, "set ", 4)) {
+    const report_config_t *config = &reply.reporting;
+    if ((action == ROUTER_SET_REPORT && config->minimum_s != value) ||
+        (action == ROUTER_SET_MAXIMUM && config->maximum_s != value) ||
+        (action == ROUTER_SET_LEARNING && config->learning_minutes != value) ||
+        (action == ROUTER_SET_ADAPTIVE && config->adaptive != value) ||
         (action == ROUTER_SET_CLEANING && reply.clean_days != value)) {
       return error_json(out, size, "readback_mismatch");
     }
 
     return snprintf(
         out, size,
-        "{\"ok\":true,\"report_interval\":%u,\"auto_clean_interval\":%u}",
-        reply.report_seconds, reply.clean_days);
+        "{\"ok\":true,\"report_interval\":%u,\"auto_clean_interval\":%u,"
+        "\"adaptive_reporting\":%s,\"report_max_interval\":%u,\"report_"
+        "learning_period\":%u}",
+        config->minimum_s, reply.clean_days,
+        config->adaptive ? "true" : "false", config->maximum_s,
+        config->learning_minutes);
   }
 
   return snprintf(out, size, "{\"ok\":true,\"queued\":true}");

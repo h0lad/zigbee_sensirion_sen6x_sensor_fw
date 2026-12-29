@@ -126,8 +126,8 @@ static void sensor_task(void *arg) {
       last_state = reading->state;
     }
 
-    serial_console_update(&monitor, err);
     zigbee_router_publish(reading, err == ESP_OK);
+    serial_console_update(&monitor, err);
   }
 }
 

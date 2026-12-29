@@ -318,6 +318,45 @@ bool zigbee_router_poll_settings(uint8_t *interval_days) {
   return requested;
 }
 
+static esp_err_t configure_reporting(router_command_t command, uint16_t value,
+                                     router_reply_t *reply) {
+  report_config_t *config = &reply->reporting;
+  if (!zigbee_sensor_reporting(config)) {
+    return ESP_FAIL;
+  }
+
+  bool ok;
+  switch (command) {
+  case ROUTER_SETTINGS:
+    ok = true;
+    break;
+  case ROUTER_SET_REPORT:
+    ok = value <= config->maximum_s && zigbee_sensor_set_interval(false, value);
+    break;
+  case ROUTER_SET_CLEANING:
+    ok = zigbee_sensor_set_interval(true, value);
+    break;
+  case ROUTER_SET_ADAPTIVE:
+    ok = zigbee_sensor_set_reporting(SENSOR_ADAPTIVE_ATTRIBUTE, value);
+    break;
+  case ROUTER_SET_MAXIMUM:
+    ok = value >= config->minimum_s &&
+         zigbee_sensor_set_reporting(SENSOR_MAX_INTERVAL_ATTRIBUTE, value);
+    break;
+  case ROUTER_SET_LEARNING:
+    ok = zigbee_sensor_set_reporting(SENSOR_LEARNING_ATTRIBUTE, value);
+    break;
+  default:
+    return ESP_ERR_INVALID_ARG;
+  }
+
+  if (!ok || !zigbee_sensor_reporting(config) ||
+      !zigbee_sensor_settings(&config->minimum_s, &reply->clean_days)) {
+    return ESP_FAIL;
+  }
+  return ESP_OK;
+}
+
 static esp_err_t execute_router_command_locked(router_command_t command,
                                                uint16_t value,
                                                router_reply_t *reply) {
@@ -332,16 +371,10 @@ static esp_err_t execute_router_command_locked(router_command_t command,
   case ROUTER_SETTINGS:
   case ROUTER_SET_REPORT:
   case ROUTER_SET_CLEANING:
-    if (command != ROUTER_SETTINGS &&
-        !zigbee_sensor_set_interval(command == ROUTER_SET_CLEANING, value)) {
-      err = ESP_FAIL;
-      break;
-    }
-
-    if (!zigbee_sensor_settings(&reply->report_seconds, &reply->clean_days)) {
-      err = ESP_FAIL;
-    }
-    break;
+  case ROUTER_SET_ADAPTIVE:
+  case ROUTER_SET_MAXIMUM:
+  case ROUTER_SET_LEARNING:
+    return configure_reporting(command, value, reply);
   case ROUTER_CLEAN:
     if (!zigbee_sensor_request_clean()) {
       err = ESP_FAIL;
@@ -412,6 +445,15 @@ void zigbee_router_reset(void) {
 }
 
 bool zigbee_router_adaptive(void) { return s_config.adaptive; }
+
+void zigbee_router_reporting(report_stats_t stats[REPORT_COUNT]) {
+  for (unsigned i = 0; i < REPORT_COUNT; i++) {
+    stats[i] = s_channels[i].stats;
+    if (!stats[i].sent && !s_channels[i].pending) {
+      stats[i].current = stats[i].noise = stats[i].threshold = NAN;
+    }
+  }
+}
 
 void zigbee_router_publish(const sen6x_reading_t *reading, bool fresh) {
   static uint8_t last_model = UINT8_MAX;

@@ -7,17 +7,19 @@
 
 #include "serial_console.h"
 #include "serial_protocol.h"
+#include "zigbee_router.h"
 
 static QueueHandle_t s_latest;
 
 void serial_console_update(const sen6x_monitor_t *monitor, esp_err_t result) {
   static uint32_t poll;
-  const serial_snapshot_t snapshot = {
+  serial_snapshot_t snapshot = {
       .reading = monitor->reading,
       .sample_us = monitor->last_sample_us,
       .poll = ++poll,
       .result = result,
   };
+  zigbee_router_reporting(snapshot.reporting);
   xQueueOverwrite(s_latest, &snapshot);
 }
 
