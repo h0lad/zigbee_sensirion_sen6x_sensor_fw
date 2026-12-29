@@ -109,10 +109,13 @@ test('particle size bands use distinct endpoints and preserve zero counts',
          'particles_25_4', 'particles_4_10'
        ];
        bands.forEach((property, i) => {
-         for (const value of [0, 0.1, 23.4, NaN]) {
+         for (const [value, expected] of [
+                  [0, 0], [Math.fround(0.1), 0.1], [Math.fround(23.4), 23.4],
+                  [Math.fround(12.34), 12.3], [Math.fround(0.19), 0.2], [NaN, null]
+                ]) {
            assert.deepEqual(receive(definition, 'genAnalogInput',
                                     {presentValue : value}, 8 + i),
-                            {[property] : Number.isNaN(value) ? null : value});
+                            {[property] : expected});
          }
        });
      });

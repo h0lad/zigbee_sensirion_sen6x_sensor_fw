@@ -88,6 +88,7 @@ const measurements =
         endpoint : 8,
         property : 'particles_03_05',
         unit : 'particles/cm³',
+        decimals : 1,
         description : 'Particles 0.3–0.5 µm',
         change : 0.1,
         requires : 'universal'
@@ -96,6 +97,7 @@ const measurements =
         endpoint : 9,
         property : 'particles_05_1',
         unit : 'particles/cm³',
+        decimals : 1,
         description : 'Particles 0.5–1 µm',
         change : 0.1,
         requires : 'universal'
@@ -104,6 +106,7 @@ const measurements =
         endpoint : 10,
         property : 'particles_1_25',
         unit : 'particles/cm³',
+        decimals : 1,
         description : 'Particles 1–2.5 µm',
         change : 0.1,
         requires : 'universal'
@@ -112,6 +115,7 @@ const measurements =
         endpoint : 11,
         property : 'particles_25_4',
         unit : 'particles/cm³',
+        decimals : 1,
         description : 'Particles 2.5–4 µm',
         change : 0.1,
         requires : 'universal'
@@ -120,6 +124,7 @@ const measurements =
         endpoint : 12,
         property : 'particles_4_10',
         unit : 'particles/cm³',
+        decimals : 1,
         description : 'Particles 4–10 µm',
         change : 0.1,
         requires : 'universal'
@@ -296,12 +301,13 @@ function decodeRouterStatistics(value) {
   return result;
 }
 
-function normalize(value, scale = 1, invalid) {
+function normalize(value, scale = 1, invalid, decimals = 2) {
   if (!Number.isFinite(value) || value === invalid) {
     return null;
   }
 
-  return Math.round(value * scale * 100) / 100;
+  const factor = 10 ** decimals;
+  return Math.round(value * scale * factor) / factor;
 }
 
 const fanSpeedWarningMask = 1 << 21;
@@ -490,7 +496,8 @@ function createDefinition(variant) {
           if (field && message.data[field.attribute] !== undefined) {
             return {
               [field.property] : normalize(message.data[field.attribute],
-                                           field.scale, field.invalid)
+                                           field.scale, field.invalid,
+                                           field.decimals)
             };
           }
         },
