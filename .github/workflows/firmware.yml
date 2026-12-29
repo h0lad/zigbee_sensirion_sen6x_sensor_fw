@@ -36,8 +36,6 @@ jobs:
           node-version: '24'
 
       - name: Run converter tests
-        env:
-          ROUTER_STATS_FIXTURE: ${{ github.workspace }}/build-tests/router-statistics.bin
         run: |
           npm --prefix zigbee2mqtt ci --ignore-scripts
           npm --prefix zigbee2mqtt test

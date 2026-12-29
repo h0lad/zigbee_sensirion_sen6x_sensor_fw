@@ -95,9 +95,6 @@ static void network_maintenance_task(void *arg) {
   xEventGroupWaitBits(s_events, ROUTER_FRAMEWORK_READY, pdFALSE, pdTRUE,
                       portMAX_DELAY);
 
-  int64_t diagnostics_updated_at = -30000000;
-  router_network_state_t previous_state = ROUTER_NETWORK_JOINING;
-
   while (true) {
     if ((xEventGroupGetBits(s_events) & ROUTER_FRAMEWORK_READY) == 0) {
       xEventGroupSetBits(s_events, ROUTER_HEALTH_STOPPED);
@@ -129,13 +126,6 @@ static void network_maintenance_task(void *arg) {
 
       router_network_state_t state = network_state();
       zigbee_ota_poll(state == ROUTER_NETWORK_ONLINE, now);
-
-      if (now - diagnostics_updated_at >= 30000000 || state != previous_state) {
-        router_diagnostics_update(state, s_commissioning_attempts,
-                                  s_last_network_status);
-        diagnostics_updated_at = now;
-        previous_state = state;
-      }
 
       esp_zigbee_lock_release();
     }

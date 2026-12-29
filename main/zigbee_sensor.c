@@ -11,7 +11,6 @@
 
 #include "firmware_version.h"
 #include "ota_image.h"
-#include "router_diagnostics.h"
 #include "zigbee_ota.h"
 #include "zigbee_sensor.h"
 
@@ -175,7 +174,6 @@ static void add_status_cluster(ezb_af_ep_desc_t endpoint, uint16_t interval_s) {
         EZB_ZCL_ATTR_TYPE_UINT16, EZB_ZCL_ATTR_ACCESS_READ, &revision));
   }
 
-  router_diagnostics_add_attributes(status);
   add_cluster(endpoint, status);
 }
 

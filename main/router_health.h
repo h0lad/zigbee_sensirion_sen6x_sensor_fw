@@ -14,10 +14,7 @@ typedef struct {
   uint32_t total;
 } router_counter_t;
 
-#define ROUTER_STATISTICS_SIZE 48
-#define ROUTER_STATISTICS_VERSION 1
-
-typedef struct __attribute__((packed)) {
+typedef struct {
   uint8_t network_state;
   uint8_t reset_reason;
   uint8_t channel;
@@ -41,16 +38,9 @@ typedef struct __attribute__((packed)) {
   uint8_t last_network_status;
 } router_statistics_t;
 
-_Static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__,
-               "Zigbee statistics require little-endian fields");
-_Static_assert(sizeof(router_statistics_t) == ROUTER_STATISTICS_SIZE - 1,
-               "Unexpected statistics layout");
-
 void router_retry_init(router_retry_t *retry);
 bool router_retry_schedule(router_retry_t *retry, int64_t now_us,
                            uint32_t jitter_ms);
 bool router_retry_take(router_retry_t *retry, int64_t now_us);
 
 uint32_t router_counter_update(router_counter_t *counter, uint16_t value);
-void router_statistics_encode(const router_statistics_t *statistics,
-                              uint8_t data[ROUTER_STATISTICS_SIZE + 1]);

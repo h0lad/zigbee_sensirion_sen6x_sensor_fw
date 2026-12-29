@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import test from 'node:test';
 import {pathToFileURL} from 'node:url';
@@ -180,17 +179,13 @@ test(
                      universal ? 12 : definition.exposes.length);
         assert.equal(
             reports.reduce((count, report) => count + report.config.length, 0),
-            universal ? 17 : definition.exposes.length);
+            universal ? 16 : definition.exposes.length);
 
         for (const report of reports) {
           if (report.cluster === 'sen6xSensor') {
             assert.equal(report.config[0].minimumReportInterval, 0);
             assert.equal(report.config[0].maximumReportInterval, 60);
 
-            const statistics = report.config.find(
-                (entry) => entry.attribute === 'routerStatistics');
-            assert.equal(statistics.minimumReportInterval, 30);
-            assert.equal(statistics.maximumReportInterval, 300);
             continue;
           }
 
@@ -212,7 +207,7 @@ test(
           }
         }
 
-        assert.equal(reads.length, universal ? definition.exposes.length + 14
+        assert.equal(reads.length, universal ? definition.exposes.length + 13
                                              : definition.exposes.length * 2);
       }
     });
@@ -452,72 +447,6 @@ test(
     });
 
 test(
-    'router statistics preserve firmware units, counter rollover, and signed transmit power',
-    () => {
-      const definition =
-          definitions.find((entry) => entry.model === 'SEN6x-Router');
-      const expected = {
-        network_state : 'online',
-        reset_reason : 'brownout',
-        zigbee_channel : 20,
-        tx_power : -3,
-        router_children : 4,
-        router_neighbors : 258,
-        router_routes : 513,
-        uptime : 0x12345678,
-        heap_free : 123456,
-        heap_minimum : 100000,
-        relayed_packets : 65540,
-        tx_retries : 42,
-        tx_failures : 3,
-        route_discoveries : 7,
-        buffer_failures : 2,
-        commissioning_attempts : 5,
-        child_capacity : 10,
-        last_network_status : null,
-      };
-      const data =
-          process.env.ROUTER_STATS_FIXTURE
-              ? readFileSync(process.env.ROUTER_STATS_FIXTURE)
-              : Buffer.from([
-                  1,    1,    9,    20,   253, 4, 2,    1,    1, 2, 0x78, 0x56,
-                  0x34, 0x12, 0x40, 0xe2, 1,   0, 0xa0, 0x86, 1, 0, 4,    0,
-                  1,    0,    42,   0,    0,   0, 3,    0,    0, 0, 7,    0,
-                  0,    0,    2,    0,    0,   0, 5,    0,    0, 0, 10,   255,
-                ]);
-      assert.deepEqual(
-          receive(definition, 'sen6xSensor', {routerStatistics : data}),
-          expected);
-      assert.deepEqual(
-          receive(definition, 'sen6xSensor', {routerStatistics : [...data ]}),
-          expected);
-
-      const withMissingSensor =
-          receive(definition, 'sen6xSensor',
-                  {sensorState : 0, routerStatistics : data});
-      assert.equal(withMissingSensor.sensor_status, 'absent');
-      assert.equal(withMissingSensor.temperature, null);
-      assert.equal(withMissingSensor.relayed_packets, 65540);
-
-      for (const invalid of [null, 42, 'invalid', data.subarray(0, 47),
-                             Buffer.alloc(48)]) {
-        assert.deepEqual(
-            receive(definition, 'sen6xSensor', {routerStatistics : invalid}),
-            {});
-      }
-
-      const unavailable = Buffer.from(data);
-      unavailable[1] = 99;
-      unavailable[2] = 99;
-      unavailable[3] = 0;
-      const result =
-          receive(definition, 'sen6xSensor', {routerStatistics : unavailable});
-      assert.equal(result.network_state, 'unknown');
-      assert.equal(result.reset_reason, 'unknown');
-      assert.equal(result.zigbee_channel, null);
-    });
-
-test(
     'firmware schedules measurement reports in either mode and verifies settings',
     async () => {
       const definition = definitions.at(-1);
@@ -554,7 +483,8 @@ test(
                                           65535));
         const status = reports.find(r => r.cluster === 'sen6xSensor');
         assert.ok(status.config.every(r => r.maximumReportInterval === 3600));
-        assert.equal(status.config.at(-1).minimumReportInterval, 1800);
+        assert.ok(!status.config.some(r => r.attribute === 'routerStatistics'));
+        assert.ok(!definition.exposes.some(e => e.property === 'network_state'));
       }
 
       await set('report_learning_period', 120);

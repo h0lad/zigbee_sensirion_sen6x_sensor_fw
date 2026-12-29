@@ -1,32 +1,16 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "ezbee/diag.h"
-#include "ezbee/zcl/cluster/custom.h"
 #include "zigbee_common.h"
 
 #include "router_diagnostics.h"
 #include "router_health.h"
-
-static const char *TAG = "router_diagnostics";
 
 static router_counter_t s_relayed;
 static router_counter_t s_retries;
 static router_counter_t s_failures;
 static router_counter_t s_discoveries;
 static router_counter_t s_buffer_failures;
-
-void router_diagnostics_add_attributes(ezb_zcl_cluster_desc_t cluster) {
-  router_statistics_t statistics = {
-      .reset_reason = esp_reset_reason(),
-      .last_network_status = UINT8_MAX,
-  };
-
-  uint8_t data[ROUTER_STATISTICS_SIZE + 1];
-  router_statistics_encode(&statistics, data);
-  check_zigbee(ezb_zcl_custom_cluster_desc_add_attr(
-      cluster, ROUTER_STATISTICS_ATTRIBUTE, EZB_ZCL_ATTR_TYPE_OCTSTR,
-      EZB_ZCL_ATTR_ACCESS_READ | EZB_ZCL_ATTR_ACCESS_REPORTING, data));
-}
 
 router_statistics_t router_diagnostics_collect(router_network_state_t state,
                                                uint32_t attempts,
@@ -78,21 +62,4 @@ router_statistics_t router_diagnostics_collect(router_network_state_t state,
   }
 
   return statistics;
-}
-
-void router_diagnostics_update(router_network_state_t state, uint32_t attempts,
-                               uint8_t last_status) {
-  router_statistics_t statistics =
-      router_diagnostics_collect(state, attempts, last_status);
-
-  uint8_t data[ROUTER_STATISTICS_SIZE + 1];
-  router_statistics_encode(&statistics, data);
-
-  ezb_zcl_status_t status = ezb_zcl_set_attr_value(
-      SENSOR_ENDPOINT, SENSOR_STATUS_CLUSTER, EZB_ZCL_CLUSTER_SERVER,
-      ROUTER_STATISTICS_ATTRIBUTE, EZB_ZCL_STD_MANUF_CODE, data, false);
-  if (status != EZB_ZCL_STATUS_SUCCESS) {
-    ESP_LOGW(TAG, "Router statistics update failed: 0x%x", status);
-    return;
-  }
 }

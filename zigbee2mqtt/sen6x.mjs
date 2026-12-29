@@ -41,8 +41,6 @@ const sensorCluster = {
     adaptiveReporting : writable('adaptiveReporting', 8, Zcl.DataType.BOOLEAN),
     reportMaxInterval : writable('reportMaxInterval', 9, Zcl.DataType.UINT16),
     reportLearningPeriod : writable('reportLearningPeriod', 10, Zcl.DataType.UINT16),
-    routerStatistics :
-        {name : 'routerStatistics', ID : 0x10, type : Zcl.DataType.OCTET_STR},
   },
   commands : {},
   commandsResponse : {},
@@ -153,160 +151,6 @@ const variants = [
   {name : 'SEN69C', gas : true, co2 : true, formaldehyde : true},
 ];
 
-const networkStates = [ 'joining', 'online', 'recovering' ];
-const resetReasons = [
-  'unknown',
-  'power_on',
-  'external',
-  'software',
-  'panic',
-  'interrupt_watchdog',
-  'task_watchdog',
-  'watchdog',
-  'deep_sleep',
-  'brownout',
-  'sdio',
-  'usb',
-  'jtag',
-  'efuse',
-  'power_glitch',
-  'cpu_lockup',
-];
-
-const routerStatistics = [
-  {
-    property : 'uptime',
-    offset : 10,
-    type : 'readUInt32LE',
-    unit : 's',
-    description : 'Time since boot'
-  },
-  {
-    property : 'heap_free',
-    offset : 14,
-    type : 'readUInt32LE',
-    unit : 'B',
-    description : 'Available memory'
-  },
-  {
-    property : 'heap_minimum',
-    offset : 18,
-    type : 'readUInt32LE',
-    unit : 'B',
-    description : 'Lowest available memory since boot'
-  },
-  {
-    property : 'router_children',
-    offset : 5,
-    type : 'readUInt8',
-    description : 'Directly attached children'
-  },
-  {
-    property : 'router_neighbors',
-    offset : 6,
-    type : 'readUInt16LE',
-    description : 'Entries in the neighbor table'
-  },
-  {
-    property : 'router_routes',
-    offset : 8,
-    type : 'readUInt16LE',
-    description : 'Active routing table entries'
-  },
-  {
-    property : 'relayed_packets',
-    offset : 22,
-    type : 'readUInt32LE',
-    description : 'Unicast packets forwarded since boot'
-  },
-  {
-    property : 'tx_retries',
-    offset : 26,
-    type : 'readUInt32LE',
-    description : 'APS unicast retries since boot'
-  },
-  {
-    property : 'tx_failures',
-    offset : 30,
-    type : 'readUInt32LE',
-    description : 'Failed APS unicasts since boot'
-  },
-  {
-    property : 'route_discoveries',
-    offset : 34,
-    type : 'readUInt32LE',
-    description : 'Route discoveries initiated since boot'
-  },
-  {
-    property : 'buffer_failures',
-    offset : 38,
-    type : 'readUInt32LE',
-    description : 'Packet buffer allocation failures since boot'
-  },
-  {
-    property : 'commissioning_attempts',
-    offset : 42,
-    type : 'readUInt32LE',
-    description : 'Network initialization and join attempts since boot'
-  },
-  {
-    property : 'child_capacity',
-    offset : 46,
-    type : 'readUInt8',
-    description : 'Maximum direct children'
-  },
-  {
-    property : 'last_network_status',
-    offset : 47,
-    type : 'readUInt8',
-    description : 'Most recent Zigbee network status code'
-  },
-  {
-    property : 'zigbee_channel',
-    offset : 3,
-    type : 'readUInt8',
-    description : 'Current Zigbee radio channel'
-  },
-  {
-    property : 'tx_power',
-    offset : 4,
-    type : 'readInt8',
-    unit : 'dBm',
-    description : 'Configured radio transmit power'
-  },
-];
-
-function decodeRouterStatistics(value) {
-  if (!Buffer.isBuffer(value) && !Array.isArray(value) &&
-      !(value instanceof Uint8Array)) {
-    return {};
-  }
-
-  const data = Buffer.from(value);
-  if (data.length !== 48 || data[0] !== 1) {
-    return {};
-  }
-
-  const result = {
-    network_state : networkStates[data[1]] ?? 'unknown',
-    reset_reason : resetReasons[data[2]] ?? 'unknown',
-  };
-
-  for (const statistic of routerStatistics) {
-    result[statistic.property] = data[statistic.type](statistic.offset);
-  }
-
-  if (result.zigbee_channel < 11 || result.zigbee_channel > 26) {
-    result.zigbee_channel = null;
-  }
-
-  if (result.last_network_status === 255) {
-    result.last_network_status = null;
-  }
-
-  return result;
-}
-
 function normalize(value, scale = 1, invalid, decimals = 2) {
   if (!Number.isFinite(value) || value === invalid) {
     return null;
@@ -375,10 +219,9 @@ function decodeStatus({
   sensorIdentity,
   particleStatus,
   reportInterval,
-  routerStatistics,
   ...settings
 }) {
-  const result = decodeRouterStatistics(routerStatistics);
+  const result = {};
   if (reportInterval !== undefined) {
     result.report_interval =
         validInterval(reportInterval) ? reportInterval : null;
@@ -689,32 +532,6 @@ function createDefinition(variant) {
           property,
           {endpoint : 1, cluster : 'sen6xSensor', attribute : 'deviceStatus'});
     }
-
-    for (const statistic of routerStatistics) {
-      const expose = e.numeric(statistic.property, access.STATE_GET)
-                         .withDescription(statistic.description)
-                         .withCategory('diagnostic');
-      if (statistic.unit) {
-        expose.withUnit(statistic.unit);
-      }
-
-      sensors.push(expose);
-    }
-
-    sensors.push(e.enum('network_state', access.STATE_GET, [
-                    ...networkStates, 'unknown'
-                  ]).withCategory('diagnostic'));
-    sensors.push(e.enum('reset_reason', access.STATE_GET, resetReasons)
-                     .withCategory('diagnostic'));
-    for (const property
-             of [...routerStatistics.map((statistic) => statistic.property),
-                 'network_state', 'reset_reason']) {
-      properties.set(property, {
-        endpoint : 1,
-        cluster : 'sen6xSensor',
-        attribute : 'routerStatistics'
-      });
-    }
   }
 
   return {
@@ -764,11 +581,6 @@ function createDefinition(variant) {
           minimumReportInterval : 0,
           maximumReportInterval : 3600
         });
-        statusReporting.push({
-          attribute : 'routerStatistics',
-          minimumReportInterval : managed ? 1800 : 30,
-          maximumReportInterval : managed ? 3600 : 300
-        });
         await endpoint.configureReporting('sen6xSensor', statusReporting);
 
         const settings = await endpoint.read('sen6xSensor', [
@@ -780,7 +592,6 @@ function createDefinition(variant) {
         }
 
         await endpoint.read('sen6xSensor', [ 'sensorIdentity' ]);
-        await endpoint.read('sen6xSensor', [ 'routerStatistics' ]);
       }
 
       for (const field of fields) {

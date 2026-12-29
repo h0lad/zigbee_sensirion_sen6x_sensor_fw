@@ -26,7 +26,7 @@ add_executable(router_health_test router_health_test.c ../main/router_health.c)
 target_include_directories(router_health_test PRIVATE ../main)
 target_compile_features(router_health_test PRIVATE c_std_11)
 target_compile_options(router_health_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
-add_test(NAME router_health COMMAND router_health_test "${CMAKE_CURRENT_BINARY_DIR}/router-statistics.bin")
+add_test(NAME router_health COMMAND router_health_test)
 
 add_executable(ota_image_test ota_image_test.c ../main/ota_image.c)
 target_include_directories(ota_image_test PRIVATE ../main)

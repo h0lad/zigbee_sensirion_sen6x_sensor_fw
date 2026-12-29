@@ -19,8 +19,6 @@
 #define SENSOR_MAX_INTERVAL_ATTRIBUTE 9
 #define SENSOR_LEARNING_ATTRIBUTE 10
 
-#define ROUTER_STATISTICS_ATTRIBUTE 0x0010
-
 static inline void check_zigbee(ezb_err_t error) {
   ESP_ERROR_CHECK(esp_zigbee_err_to_esp(error));
 }
