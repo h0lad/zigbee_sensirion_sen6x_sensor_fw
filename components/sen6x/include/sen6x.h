@@ -6,8 +6,8 @@
 typedef struct sen6x_device *sen6x_handle_t;
 
 typedef struct {
-    int sda_gpio;
-    int scl_gpio;
+  int sda_gpio;
+  int scl_gpio;
 } sen6x_config_t;
 
 esp_err_t sen6x_create(const sen6x_config_t *config, sen6x_handle_t *handle);

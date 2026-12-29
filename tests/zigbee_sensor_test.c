@@ -9,50 +9,54 @@ static uint8_t s_fault;
 static int16_t s_temperature;
 static unsigned s_reports;
 
-ezb_zcl_status_t ezb_zcl_set_attr_value(uint8_t endpoint, uint16_t cluster, uint8_t role, uint16_t attribute,
-                                        uint16_t manufacturer, void *value, bool check_access)
-{
-    assert(role == EZB_ZCL_CLUSTER_SERVER && manufacturer == EZB_ZCL_STD_MANUF_CODE && !check_access);
-    if (cluster == 0x000c) {
-        assert(endpoint == 9);
-        if (attribute == 0x0055) {
-            s_analog = *(float *)value;
-        } else {
-            assert(attribute == 0x006f);
-            s_fault = *(uint8_t *)value;
-        }
-    } else if (cluster == 0x0402) {
-        assert(endpoint == 1 && attribute == 0);
-        s_temperature = *(int16_t *)value;
+ezb_zcl_status_t ezb_zcl_set_attr_value(uint8_t endpoint, uint16_t cluster,
+                                        uint8_t role, uint16_t attribute,
+                                        uint16_t manufacturer, void *value,
+                                        bool check_access) {
+  assert(role == EZB_ZCL_CLUSTER_SERVER &&
+         manufacturer == EZB_ZCL_STD_MANUF_CODE && !check_access);
+
+  if (cluster == 0x000c) {
+    assert(endpoint == 9);
+    if (attribute == 0x0055) {
+      s_analog = *(float *)value;
     } else {
-        assert(cluster == 0xfc00 && endpoint == 1 && attribute <= 1);
+      assert(attribute == 0x006f);
+      s_fault = *(uint8_t *)value;
     }
-    return EZB_ZCL_STATUS_SUCCESS;
+  } else if (cluster == 0x0402) {
+    assert(endpoint == 1 && attribute == 0);
+    s_temperature = *(int16_t *)value;
+  } else {
+    assert(cluster == 0xfc00 && endpoint == 1 && attribute <= 1);
+  }
+
+  return EZB_ZCL_STATUS_SUCCESS;
 }
 
-ezb_err_t ezb_zcl_report_attr_cmd_req(const ezb_zcl_report_attr_cmd_t *command)
-{
-    assert(command->cmd_ctrl.src_ep == 1 || command->cmd_ctrl.src_ep == 9);
-    s_reports++;
-    return EZB_ERR_NONE;
+ezb_err_t
+ezb_zcl_report_attr_cmd_req(const ezb_zcl_report_attr_cmd_t *command) {
+  assert(command->cmd_ctrl.src_ep == 1 || command->cmd_ctrl.src_ep == 9);
+  s_reports++;
+  return EZB_ERR_NONE;
 }
 
-int main(void)
-{
-    zigbee_measurement_t fields[] = {
-        {.type = ZIGBEE_ANALOG, .endpoint = 9, .description = "Voltage"},
-        {.type = ZIGBEE_TEMPERATURE},
-    };
-    const zigbee_sensor_profile_t profile = {.measurements = fields, .count = 2};
-    float values[] = {NAN, -5.25f};
-    zigbee_sensor_update(&profile, 1, 2, values, false, true);
-    assert(s_temperature == -525 && isnan(s_analog) && s_fault && !s_reports);
-    zigbee_sensor_update(&profile, 1, 2, values, true, true);
-    assert(s_reports == 4);
-    values[0] = 3.25f;
-    zigbee_sensor_update(&profile, 1, 2, values, true, false);
-    assert(s_analog == 3.25f && !s_fault && s_reports == 5);
-    zigbee_sensor_update(&profile, 1, 2, values, true, false);
-    assert(s_reports == 5);
-    return 0;
+int main(void) {
+  zigbee_measurement_t fields[] = {
+      {.type = ZIGBEE_ANALOG, .endpoint = 9, .description = "Voltage"},
+      {.type = ZIGBEE_TEMPERATURE},
+  };
+  const zigbee_sensor_profile_t profile = {.measurements = fields, .count = 2};
+  float values[] = {NAN, -5.25f};
+  zigbee_sensor_update(&profile, 1, 2, values, false, true);
+  assert(s_temperature == -525 && isnan(s_analog) && s_fault && !s_reports);
+  zigbee_sensor_update(&profile, 1, 2, values, true, true);
+  assert(s_reports == 4);
+
+  values[0] = 3.25f;
+  zigbee_sensor_update(&profile, 1, 2, values, true, false);
+  assert(s_analog == 3.25f && !s_fault && s_reports == 5);
+  zigbee_sensor_update(&profile, 1, 2, values, true, false);
+  assert(s_reports == 5);
+  return 0;
 }

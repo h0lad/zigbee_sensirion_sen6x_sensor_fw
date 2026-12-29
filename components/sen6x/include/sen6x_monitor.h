@@ -5,25 +5,26 @@
 #include "sen6x.h"
 
 typedef enum {
-    SEN6X_STATE_ABSENT,
-    SEN6X_STATE_STARTING,
-    SEN6X_STATE_READY,
-    SEN6X_STATE_UNSUPPORTED,
-    SEN6X_STATE_ERROR,
-    SEN6X_STATE_COUNT,
+  SEN6X_STATE_ABSENT,
+  SEN6X_STATE_STARTING,
+  SEN6X_STATE_READY,
+  SEN6X_STATE_UNSUPPORTED,
+  SEN6X_STATE_ERROR,
+  SEN6X_STATE_COUNT,
 } sen6x_state_t;
 
 typedef struct {
-    sen6x_model_t model;
-    sen6x_state_t state;
-    sen6x_sample_t sample;
+  sen6x_model_t model;
+  sen6x_state_t state;
+  sen6x_sample_t sample;
 } sen6x_reading_t;
 
 typedef struct {
-    sen6x_reading_t reading;
-    bool measuring;
-    int64_t last_sample_us;
+  sen6x_reading_t reading;
+  bool measuring;
+  int64_t last_sample_us;
 } sen6x_monitor_t;
 
 void sen6x_monitor_init(sen6x_monitor_t *monitor);
-esp_err_t sen6x_monitor_poll(sen6x_monitor_t *monitor, sen6x_handle_t sensor, int64_t now_us);
+esp_err_t sen6x_monitor_poll(sen6x_monitor_t *monitor, sen6x_handle_t sensor,
+                             int64_t now_us);

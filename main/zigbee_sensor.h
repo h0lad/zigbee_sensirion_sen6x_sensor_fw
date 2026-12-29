@@ -5,27 +5,29 @@
 #include <stdint.h>
 
 typedef enum {
-    ZIGBEE_TEMPERATURE = 1,
-    ZIGBEE_HUMIDITY,
-    ZIGBEE_PM25,
-    ZIGBEE_CO2,
-    ZIGBEE_ANALOG,
+  ZIGBEE_TEMPERATURE = 1,
+  ZIGBEE_HUMIDITY,
+  ZIGBEE_PM25,
+  ZIGBEE_CO2,
+  ZIGBEE_ANALOG,
 } zigbee_measurement_type_t;
 
 typedef struct {
-    zigbee_measurement_type_t type;
-    uint8_t endpoint;
-    const char *description;
-    bool available;
+  zigbee_measurement_type_t type;
+  uint8_t endpoint;
+  const char *description;
+  bool available;
 } zigbee_measurement_t;
 
 typedef struct {
-    const char *manufacturer;
-    const char *model;
-    zigbee_measurement_t *measurements;
-    size_t count;
-    uint16_t interval_s;
+  const char *manufacturer;
+  const char *model;
+  zigbee_measurement_t *measurements;
+  size_t count;
+  uint16_t interval_s;
 } zigbee_sensor_profile_t;
 
 void zigbee_sensor_register(const zigbee_sensor_profile_t *profile);
-void zigbee_sensor_update(const zigbee_sensor_profile_t *profile, uint8_t model, uint8_t state, const float *values, bool online, bool refresh);
+void zigbee_sensor_update(const zigbee_sensor_profile_t *profile, uint8_t model,
+                          uint8_t state, const float *values, bool online,
+                          bool refresh);

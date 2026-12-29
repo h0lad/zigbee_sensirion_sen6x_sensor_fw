@@ -5,11 +5,12 @@
 
 #define SENSOR_ENDPOINT 1
 #define SENSOR_STATUS_CLUSTER 0xfc00
+
 #define SENSOR_MODEL_ATTRIBUTE 0
 #define SENSOR_STATE_ATTRIBUTE 1
+
 #define ROUTER_STATISTICS_ATTRIBUTE 0x0010
 
-static inline void check_zigbee(ezb_err_t error)
-{
-    ESP_ERROR_CHECK(esp_zigbee_err_to_esp(error));
+static inline void check_zigbee(ezb_err_t error) {
+  ESP_ERROR_CHECK(esp_zigbee_err_to_esp(error));
 }

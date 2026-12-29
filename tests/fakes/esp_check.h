@@ -2,21 +2,30 @@
 
 #include "esp_err.h"
 
-#define ESP_RETURN_ON_FALSE(condition, error, tag, ...) do { \
-    (void)(tag); \
-    if (!(condition)) { return (error); } \
-} while (0)
+#define ESP_RETURN_ON_FALSE(condition, error, tag, ...)                        \
+  do {                                                                         \
+    (void)(tag);                                                               \
+    if (!(condition)) {                                                        \
+      return (error);                                                          \
+    }                                                                          \
+  } while (0)
 
-#define ESP_RETURN_ON_ERROR(expression, tag, ...) do { \
-    (void)(tag); \
-    esp_err_t test_error = (expression); \
-    if (test_error != ESP_OK) { return test_error; } \
-} while (0)
+#define ESP_RETURN_ON_ERROR(expression, tag, ...)                              \
+  do {                                                                         \
+    (void)(tag);                                                               \
+    esp_err_t test_error = (expression);                                       \
+    if (test_error != ESP_OK) {                                                \
+      return test_error;                                                       \
+    }                                                                          \
+  } while (0)
 
-#define ESP_GOTO_ON_ERROR(expression, label, tag, ...) do { \
-    (void)(tag); \
-    ret = (expression); \
-    if (ret != ESP_OK) { goto label; } \
-} while (0)
+#define ESP_GOTO_ON_ERROR(expression, label, tag, ...)                         \
+  do {                                                                         \
+    (void)(tag);                                                               \
+    ret = (expression);                                                        \
+    if (ret != ESP_OK) {                                                       \
+      goto label;                                                              \
+    }                                                                          \
+  } while (0)
 
 #define ESP_LOGI(tag, ...) ((void)(tag))
