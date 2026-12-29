@@ -245,7 +245,7 @@ def parse_arguments():
         epilog=(
             "Commands: ports, shell (default), check, watch [read|mass|router|reporting], help, ping, info, read, mass, "
             "router, reporting, settings, set adaptive_reporting 0|1, set report_interval SECONDS, "
-            "set report_max_interval SECONDS, set report_learning_period MINUTES, "
+            "set report_max_interval SECONDS, "
             "set auto_clean_interval DAYS, clean, publish, pair"
         ),
     )

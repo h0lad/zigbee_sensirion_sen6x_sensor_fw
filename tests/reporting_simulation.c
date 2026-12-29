@@ -33,16 +33,18 @@ static const signal_t signals[SEN6X_VALUE_COUNT] = {
 };
 
 static const report_config_t modes[MODES] = {
-    {false, 30, 3600, 60},
-    {true, 30, 3600, 60},
-    {true, 30, 1800, 120},
+    {false, 30, 3600},
+    {true, 30, 1800},
+    {true, 30, 1800},
 };
 
-static const char *names[MODES] = {"cyclic", "adaptive", "half_hour"};
+static const char *names[MODES] = {"cyclic", "adaptive",
+                                   "adaptive_without_warmup"};
 
 typedef struct {
   report_channel_t channel;
   unsigned sent;
+  unsigned trained;
   unsigned quiet;
   unsigned rise;
   unsigned fall;
@@ -59,13 +61,14 @@ static float random_noise(void) {
   return (sum - 3) * sqrtf(2);
 }
 
-static const unsigned start = 4 * HOUR + 3;
-static const unsigned end = 5 * HOUR + 3;
+static const unsigned start = DAY + 4 * HOUR + 3;
+static const unsigned end = DAY + 5 * HOUR + 3;
 
 static float sample(sen6x_value_t field, unsigned t, float *level,
                     float *noise) {
   const signal_t *s = &signals[field];
-  float activity = t >= start && t < end ? 1 : 0;
+  t %= DAY;
+  float activity = t >= 4 * HOUR + 3 && t < 5 * HOUR + 3 ? 1 : 0;
   bool particles = field >= SEN6X_PARTICLES_03_05;
   if (t >= 8 * HOUR && t < 10 * HOUR) {
     activity = (t - 8 * HOUR) / (2.0f * HOUR);
@@ -106,15 +109,16 @@ static void simulate(sen6x_value_t field, FILE *trace) {
   run_t runs[MODES] = {0};
   float level = s->baseline, noise = 0;
 
-  for (unsigned t = 0; t <= DAY; t++) {
+  for (unsigned t = 0; t <= 2 * DAY; t++) {
     float value = sample(field, t, &level, &noise);
     for (unsigned k = 0; k < MODES; k++) {
       run_t *run = &runs[k];
       report_channel_t *c = &run->channel;
       bool send;
       float result =
-          reporting_update(c, field, &modes[k], reporting_mode(&modes[k], t), t,
-                           value, false, &send);
+          reporting_update(c, field, &modes[k],
+                           reporting_mode(&modes[k], k == 2 ? UINT32_MAX : t),
+                           t, value, false, &send);
       assert(isfinite(result) && isfinite(c->stats.threshold));
       unsigned age = t - c->stats.sent_s;
       assert(age <= modes[k].maximum_s);
@@ -123,12 +127,13 @@ static void simulate(sen6x_value_t field, FILE *trace) {
           run->longest = age;
         }
         run->sent++;
+        run->trained += t >= DAY;
         run->quiet += t < 4 * HOUR;
         if (t >= start && t < end && !run->rise &&
             result >= s->baseline + 0.2f * s->step) {
           run->rise = t;
         }
-        if (t >= end && t < 6 * HOUR && !run->fall &&
+        if (t >= end && t < DAY + 6 * HOUR && !run->fall &&
             result <= s->baseline + 0.8f * s->step) {
           run->fall = t;
         }
@@ -152,7 +157,7 @@ static void simulate(sen6x_value_t field, FILE *trace) {
   }
 
   if (field == SEN6X_PARTICLES_03_05) {
-    assert(runs[1].sent < runs[0].sent / 2);
+    assert(runs[1].trained < runs[0].trained / 2);
   }
 }
 

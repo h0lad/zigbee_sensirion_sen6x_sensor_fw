@@ -158,8 +158,8 @@ static void add_status_cluster(ezb_af_ep_desc_t endpoint, uint16_t interval_s) {
       access, &mode));
 
   uint8_t adaptive = 1;
-  uint16_t maximum_s = 3600;
-  uint16_t learning_minutes = 60;
+  uint16_t maximum_s = REPORT_DEFAULT_MAXIMUM_S;
+  uint16_t learning_minutes = REPORT_LEARNING_MINUTES;
   uint8_t persistent =
       EZB_ZCL_ATTR_ACCESS_READ_WRITE | EZB_ZCL_ATTR_ACCESS_PERSISTENT;
   check_zigbee(ezb_zcl_custom_cluster_desc_add_attr(
@@ -169,8 +169,8 @@ static void add_status_cluster(ezb_af_ep_desc_t endpoint, uint16_t interval_s) {
       status, SENSOR_MAX_INTERVAL_ATTRIBUTE, EZB_ZCL_ATTR_TYPE_UINT16,
       persistent, &maximum_s));
   check_zigbee(ezb_zcl_custom_cluster_desc_add_attr(
-      status, SENSOR_LEARNING_ATTRIBUTE, EZB_ZCL_ATTR_TYPE_UINT16, persistent,
-      &learning_minutes));
+      status, SENSOR_LEARNING_ATTRIBUTE, EZB_ZCL_ATTR_TYPE_UINT16,
+      EZB_ZCL_ATTR_ACCESS_READ, &learning_minutes));
 
   if (ezb_zcl_cluster_get_attr_desc(status,
                                     EZB_ZCL_ATTR_GLOBAL_CLUSTER_REVISION_ID,
@@ -202,17 +202,15 @@ static bool read_setting(uint16_t id, void *value) {
 
 bool zigbee_sensor_reporting(report_config_t *config) {
   uint8_t enabled;
-  uint16_t maximum, minutes;
+  uint16_t maximum;
   uint16_t minimum = zigbee_sensor_report_interval(0);
   if (!minimum || !read_setting(SENSOR_ADAPTIVE_ATTRIBUTE, &enabled) ||
       enabled > 1 || !read_setting(SENSOR_MAX_INTERVAL_ATTRIBUTE, &maximum) ||
-      maximum < 300 || maximum > 3600 || minimum > maximum ||
-      !read_setting(SENSOR_LEARNING_ATTRIBUTE, &minutes) || minutes < 5 ||
-      minutes > REPORT_MAX_MINUTES) {
+      maximum < 300 || maximum > 3600) {
     return false;
   }
 
-  *config = (report_config_t){enabled, minimum, maximum, minutes};
+  *config = (report_config_t){enabled, minimum, maximum};
   return true;
 }
 
@@ -224,9 +222,6 @@ bool zigbee_sensor_set_reporting(uint16_t attribute, uint16_t value) {
   }
   case SENSOR_MAX_INTERVAL_ATTRIBUTE:
     return value >= 300 && value <= 3600 && write_setting(attribute, &value);
-  case SENSOR_LEARNING_ATTRIBUTE:
-    return value >= 5 && value <= REPORT_MAX_MINUTES &&
-           write_setting(attribute, &value);
   default:
     return false;
   }

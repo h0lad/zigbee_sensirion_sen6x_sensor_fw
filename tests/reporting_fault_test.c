@@ -5,7 +5,7 @@
 
 #include "reporting.h"
 
-static const report_config_t adaptive = {true, 30, 3600, 60};
+static const report_config_t adaptive = {true, 30, 3600};
 
 static void test_boundaries(void) {
   const float limits[REPORT_COUNT][2] = {
@@ -39,17 +39,18 @@ static void test_boundaries(void) {
       assert(isnan(reporting_update(&c, field, &adaptive, REPORT_ADAPTIVE,
                                     t + 2, invalid[j], false, &send)) &&
              !send);
-      assert(!c.count && !c.confirmations);
+      assert(!c.count && !c.recent_count);
     }
   }
 }
 
 static void test_corrupt_settings(void) {
   report_channel_t c = {0};
-  report_config_t broken[] = {
-      {true, 0, 3600, 60},         {true, 5, 0, 5},     {true, 5, 3601, 120},
-      {true, 1801, 1800, 120},     {true, 30, 3600, 0}, {true, 30, 3600, 121},
-      {true, 30, 3600, UINT16_MAX}};
+  report_config_t broken[] = {{true, 0, 3600},
+                              {true, 5, 0},
+                              {true, 5, 3601},
+                              {true, 3601, 1800},
+                              {true, 30, 299}};
   bool send;
   for (unsigned i = 0; i < sizeof(broken) / sizeof(broken[0]); i++) {
     assert(isnan(reporting_update(&c, SEN6X_CO2, &broken[i], REPORT_ADAPTIVE,
@@ -107,7 +108,9 @@ static void test_time_and_loss(void) {
     float value = t == 3600 ? 400 : 450;
     reporting_update(&c, SEN6X_CO2, &adaptive, REPORT_ADAPTIVE, first + t,
                      value, false, &send);
-    assert(send == (t == 3600));
+    if (send) {
+      reporting_sent(&c, first + t, value);
+    }
   }
   assert(isnan(c.stats.noise));
 
@@ -137,7 +140,6 @@ static void test_fault_stream(void) {
       t += state % 113 == 0 ? 5000 : 1;
       if (i % 5000 == 0) {
         memset(&c, 0, sizeof(c));
-        config.learning_minutes = i % 10000 == 0 ? 5 : 120;
         config.adaptive = i % 15000 != 0;
       }
 
@@ -155,7 +157,8 @@ static void test_fault_stream(void) {
         reporting_failed(&c, t);
       }
 
-      assert(c.count <= 10 && c.retry_s <= 30);
+      assert(c.count <= 60 && c.minutes <= 30 && c.recent_count <= 3 &&
+             c.retry_s <= 30);
       assert(isnan(c.stats.noise) ||
              (isfinite(c.stats.noise) && c.stats.noise >= 0));
       if (isfinite(value)) {

@@ -4,8 +4,10 @@
 
 #define REPORT_FIRST SEN6X_HUMIDITY
 #define REPORT_COUNT (SEN6X_VALUE_COUNT - REPORT_FIRST)
-#define REPORT_MAX_MINUTES 120
-#define REPORT_WINDOWS_PER_MINUTE 6
+#define REPORT_LEARNING_MINUTES 1440
+#define REPORT_LEARNING_SECONDS (REPORT_LEARNING_MINUTES * 60u)
+#define REPORT_DEFAULT_MAXIMUM_S 1800
+#define REPORT_HISTORY_BUCKETS 48
 
 typedef enum {
   REPORT_CYCLIC,
@@ -15,9 +17,8 @@ typedef enum {
 
 typedef struct {
   bool adaptive;
-  uint16_t minimum_s;
+  uint16_t interval_s;
   uint16_t maximum_s;
-  uint16_t learning_minutes;
 } report_config_t;
 
 typedef struct {
@@ -31,13 +32,23 @@ typedef struct {
 
 typedef struct {
   report_stats_t stats;
-  float differences[REPORT_MAX_MINUTES * REPORT_WINDOWS_PER_MINUTE];
-  float samples[10];
-  float previous;
-  uint32_t window;
-  unsigned history;
+  // Hierarchical robust noise profile: seconds -> minutes -> half hours.
+  float samples[60];
+  float minute_noise[30];
+  float noise_history[REPORT_HISTORY_BUCKETS];
+  float recent[3];
+  float local_noise[5];
+  float noise_ratio;
+  float smoothed;
+  uint32_t sample_s;
+  uint32_t minute;
+  uint32_t bucket;
   unsigned count;
-  int confirmations;
+  unsigned minutes;
+  unsigned recent_count;
+  unsigned local_minutes;
+  unsigned local_next;
+  bool observed;
   bool pending;
   uint32_t failed_s;
   unsigned retry_s;
@@ -49,3 +60,11 @@ float reporting_update(report_channel_t *channel, sen6x_value_t field,
                        uint32_t now_s, float value, bool force, bool *send);
 void reporting_failed(report_channel_t *channel, uint32_t now_s);
 void reporting_sent(report_channel_t *channel, uint32_t now_s, float value);
+
+// Advance only on fresh sensor samples; outages do not finish training.
+typedef struct {
+  uint32_t last_s;
+  uint32_t elapsed_s;
+  bool started;
+} report_learning_t;
+void reporting_learn(report_learning_t *learning, uint32_t now_s);

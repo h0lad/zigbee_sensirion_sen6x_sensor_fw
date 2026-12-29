@@ -3,137 +3,190 @@
 
 #include "reporting.h"
 
-static report_config_t config = {true, 30, 3600, 60};
+static const report_config_t adaptive = {true, 30, 1800};
 
-static bool poll(report_channel_t *c, sen6x_value_t field, unsigned t,
-                 float value) {
+static bool poll(report_channel_t *c, sen6x_value_t field, uint32_t t,
+                 float value, report_mode_t mode) {
   bool send;
   float result =
-      reporting_update(c, field, &config, reporting_mode(&config, UINT32_MAX),
-                       t, value, false, &send);
+      reporting_update(c, field, &adaptive, mode, t, value, false, &send);
   if (send) {
     reporting_sent(c, t, result);
   }
   return send;
 }
 
-static void test_stable(void) {
-  report_channel_t c = {0};
-  assert(poll(&c, SEN6X_TEMPERATURE, 0, 20));
-  for (unsigned i = 1; i < 3600; i++) {
-    float value = i % 60 == 2 ? 40 : 20 + (int)(i % 3) * 0.1f;
-    assert(!poll(&c, SEN6X_TEMPERATURE, i, value));
+static void test_learning_clock(void) {
+  report_learning_t learning = {0};
+  reporting_learn(&learning, 0);
+  reporting_learn(&learning, 0);
+  assert(learning.started && learning.elapsed_s == 0);
+  for (uint32_t t = 1; t < REPORT_LEARNING_SECONDS; t++) {
+    reporting_learn(&learning, t);
+    assert(reporting_mode(&adaptive, learning.elapsed_s) ==
+           REPORT_ADAPTIVE_LEARNING);
   }
-  assert(c.stats.threshold == 0.3f);
-  assert(poll(&c, SEN6X_TEMPERATURE, 3600, 20));
+  reporting_learn(&learning, REPORT_LEARNING_SECONDS);
+  assert(reporting_mode(&adaptive, learning.elapsed_s) == REPORT_ADAPTIVE);
+  reporting_learn(&learning, REPORT_LEARNING_SECONDS + 1);
+  assert(learning.elapsed_s == REPORT_LEARNING_SECONDS);
+
+  learning = (report_learning_t){0};
+  reporting_learn(&learning, UINT32_MAX);
+  reporting_learn(&learning, 0);
+  assert(learning.elapsed_s == 1);
+  reporting_learn(&learning, 86400);
+  assert(learning.elapsed_s == 1); // Outage is not observation time.
+  reporting_learn(&learning, 86401);
+  assert(learning.elapsed_s == 2);
 }
 
-static void test_changes(void) {
+static void test_learning_is_cyclic_even_during_events(void) {
   report_channel_t c = {0};
-  assert(poll(&c, SEN6X_HUMIDITY, 0, 50));
-  for (unsigned i = 1; i < 70; i++) {
-    float value = i < 20 ? 50 : i < 40 ? 53 : 47;
-    assert(!poll(&c, SEN6X_HUMIDITY, i, value));
+  for (unsigned t = 0; t <= REPORT_LEARNING_SECONDS; t++) {
+    float value = (t / 117) % 2 ? 80 : 40;
+    assert(poll(&c, SEN6X_HUMIDITY, t, value, REPORT_ADAPTIVE_LEARNING) ==
+           (t % adaptive.interval_s == 0));
   }
-  assert(poll(&c, SEN6X_HUMIDITY, 70, 47));
-  assert(c.stats.last == 47);
-
-  for (unsigned i = 71; i < 120; i++) {
-    assert(!poll(&c, SEN6X_HUMIDITY, i, i < 110 ? 47 : 60));
-  }
-  assert(poll(&c, SEN6X_HUMIDITY, 120, 60));
-  assert(poll(&c, SEN6X_HUMIDITY, 121, NAN));
-  assert(!poll(&c, SEN6X_HUMIDITY, 122, NAN));
-  assert(poll(&c, SEN6X_HUMIDITY, 123, 55));
 }
 
-static void test_learning(void) {
+static void test_half_hour_and_spikes(void) {
   report_channel_t c = {0};
-  config.learning_minutes = 5;
-  float jitter[] = {20, 21, 19, 20, 19, 21};
-  for (unsigned i = 0; i <= 300; i++) {
-    assert(poll(&c, SEN6X_PARTICLES_03_05, i, jitter[(i / 10) % 6]) ==
-           (i == 0));
+  for (unsigned t = 0; t <= 7200; t++) {
+    float value = t % 60 == 2 ? 40 : 20 + (int)(t % 3) * 0.05f;
+    assert(poll(&c, SEN6X_TEMPERATURE, t, value, REPORT_ADAPTIVE) ==
+           (t % 1800 == 0));
   }
-  assert(fabsf(c.stats.noise - 1.4826f / sqrtf(2)) < 0.001f);
-  assert(fabsf(c.stats.threshold - 3.5f * c.stats.noise) < 0.001f);
-  float noise = c.stats.noise;
-  assert(poll(&c, SEN6X_PARTICLES_03_05, 301, NAN));
-  assert(poll(&c, SEN6X_PARTICLES_03_05, 302, 20));
-  assert(c.stats.noise == noise);
-  for (unsigned i = 303; i <= 660; i++) {
-    poll(&c, SEN6X_PARTICLES_03_05, i, 40);
-  }
-  assert(c.stats.noise == 0);
-  assert(poll(&c, SEN6X_PARTICLES_03_05, 9000, 40));
-  assert(isnan(c.stats.noise));
+  assert(c.stats.threshold >= 0.3f && c.stats.threshold < 0.34f);
 }
 
-static void test_sparse_particles(void) {
+static void test_fast_events_and_recovery(void) {
   report_channel_t c = {0};
-  assert(poll(&c, SEN6X_PARTICLES_25_4, 0, 0));
-  for (unsigned t = 1; t < 180; t++) {
-    float count = t < 50 || t >= 120 ? 0.1f : 0;
-    assert(!poll(&c, SEN6X_PARTICLES_25_4, t, count));
+  for (unsigned t = 0; t < 10; t++) {
+    assert(poll(&c, SEN6X_CO2, t, 500, REPORT_ADAPTIVE) == (t == 0));
   }
-  assert(poll(&c, SEN6X_PARTICLES_25_4, 180, 0.1f));
-}
-
-static void test_urgent_change(void) {
-  report_channel_t c = {0};
-  assert(poll(&c, SEN6X_CO2, 0, 500));
-  for (unsigned t = 1; t < 10; t++) {
-    assert(!poll(&c, SEN6X_CO2, t, 900));
-  }
-  assert(poll(&c, SEN6X_CO2, 10, 900));
+  assert(!poll(&c, SEN6X_CO2, 10, 900, REPORT_ADAPTIVE));
+  assert(poll(&c, SEN6X_CO2, 11, 900, REPORT_ADAPTIVE));
   assert(c.stats.last == 900);
+  assert(!poll(&c, SEN6X_CO2, 12, 500, REPORT_ADAPTIVE));
+  assert(poll(&c, SEN6X_CO2, 13, 500, REPORT_ADAPTIVE));
+  assert(c.stats.last == 500);
 }
 
-static void test_retry_and_cyclic(void) {
+static void test_sustained_small_change(void) {
   report_channel_t c = {0};
-  bool send;
-  reporting_update(&c, SEN6X_CO2, &config, REPORT_ADAPTIVE, 0, 500, false,
-                   &send);
-  assert(send && !c.stats.sent);
-  assert(poll(&c, SEN6X_CO2, 1, 501));
-  reporting_update(&c, SEN6X_CO2, &config, REPORT_ADAPTIVE, 2, 502, true,
-                   &send);
-  assert(send);
-  assert(poll(&c, SEN6X_CO2, 3, 503));
-
-  config.adaptive = false;
-  assert(!poll(&c, SEN6X_CO2, 4, 600));
-  assert(!poll(&c, SEN6X_CO2, 32, 503));
-  assert(poll(&c, SEN6X_CO2, 33, 503));
-  assert(!poll(&c, SEN6X_CO2, 34, 900));
-}
-
-static void test_reporting_modes(void) {
-  report_channel_t c = {0};
-  report_config_t cfg = {true, 5, 3600, 5};
-  for (unsigned t = 0; t <= 330; t++) {
-    report_mode_t mode = reporting_mode(&cfg, t);
-    assert(mode == (t < 300 ? REPORT_ADAPTIVE_LEARNING : REPORT_ADAPTIVE));
-    bool send;
-    float result = reporting_update(&c, SEN6X_TEMPERATURE, &cfg, mode, t, 20,
-                                    false, &send);
-    assert(send == (t < 300 && t % 5 == 0));
-    if (send) {
-      reporting_sent(&c, t, result);
+  for (unsigned t = 0; t < 10; t++) {
+    poll(&c, SEN6X_HUMIDITY, t, 50, REPORT_ADAPTIVE);
+  }
+  unsigned detected = 0;
+  for (unsigned t = 10; t < 30; t++) {
+    if (poll(&c, SEN6X_HUMIDITY, t, 53, REPORT_ADAPTIVE)) {
+      detected = t;
     }
   }
-  assert(c.stats.noise == 0);
-  cfg.adaptive = false;
-  assert(reporting_mode(&cfg, 0) == REPORT_CYCLIC);
-  assert(reporting_mode(&cfg, UINT32_MAX) == REPORT_CYCLIC);
+  assert(detected >= 11 && detected <= 20);
+}
+
+// A full day includes cooking, showering and vacuuming. Their levels and
+// temporary noise must not become the ordinary background noise threshold.
+static void test_contaminated_day(void) {
+  report_channel_t clean = {0}, events = {0};
+  for (unsigned t = 0; t <= REPORT_LEARNING_SECONDS; t++) {
+    float quiet = 45 + (int)(t % 3) * 0.1f;
+    bool shower = t >= 7 * 3600 && t < 8 * 3600;
+    bool cooking = t >= 12 * 3600 && t < 13 * 3600;
+    bool vacuum = t >= 18 * 3600 && t < 18 * 3600 + 1800;
+    float value =
+        shower || cooking || vacuum ? 65 + (int)(t % 3) * 4.0f : quiet;
+    poll(&clean, SEN6X_HUMIDITY, t, quiet, REPORT_ADAPTIVE_LEARNING);
+    poll(&events, SEN6X_HUMIDITY, t, value, REPORT_ADAPTIVE_LEARNING);
+  }
+  assert(isfinite(events.stats.noise));
+  assert(fabsf(events.stats.noise - clean.stats.noise) < 0.001f);
+  unsigned detected = 0;
+  for (unsigned t = REPORT_LEARNING_SECONDS + 1;
+       t <= REPORT_LEARNING_SECONDS + 10; t++) {
+    if (poll(&events, SEN6X_HUMIDITY, t, 75, REPORT_ADAPTIVE)) {
+      detected = t;
+    }
+  }
+  assert(detected == REPORT_LEARNING_SECONDS + 2);
+}
+
+static void test_noise_and_gaps(void) {
+  report_channel_t c = {0};
+  for (unsigned t = 0; t <= 3600; t++) {
+    poll(&c, SEN6X_CO2, t, 500 + ((int)(t % 3) - 1) * 10,
+         REPORT_ADAPTIVE_LEARNING);
+  }
+  assert(fabsf(c.stats.noise - 14.826f) < 0.001f);
+  float learned = c.stats.noise;
+  assert(poll(&c, SEN6X_CO2, 3601, NAN, REPORT_ADAPTIVE));
+  assert(!poll(&c, SEN6X_CO2, 3602, NAN, REPORT_ADAPTIVE));
+  assert(poll(&c, SEN6X_CO2, 3603, 500, REPORT_ADAPTIVE));
+  assert(c.stats.noise == learned);
+  poll(&c, SEN6X_CO2, 3604, 500, REPORT_ADAPTIVE);
+  poll(&c, SEN6X_CO2, 3605, 500, REPORT_ADAPTIVE);
+  assert(isfinite(c.smoothed));
+  poll(&c, SEN6X_CO2, 100000, 500, REPORT_ADAPTIVE);
+  assert(isnan(c.stats.noise));
+  assert(c.recent_count == 1);
+}
+
+static void test_relocation(void) {
+  report_channel_t c = {0};
+  for (unsigned t = 0; t <= REPORT_LEARNING_SECONDS; t++) {
+    poll(&c, SEN6X_TEMPERATURE, t, 21 + ((int)(t % 3) - 1),
+         REPORT_ADAPTIVE_LEARNING);
+  }
+  assert(c.stats.threshold > 6);
+  // Move from a noisy location to a quiet one with a different temperature.
+  for (unsigned t = REPORT_LEARNING_SECONDS + 1;
+       t <= REPORT_LEARNING_SECONDS + 300; t++) {
+    poll(&c, SEN6X_TEMPERATURE, t, 30 + ((int)(t % 3) - 1) * 0.01f,
+         REPORT_ADAPTIVE);
+  }
+  assert(c.stats.threshold == 0.3f);
+  unsigned alarm = 0;
+  for (unsigned t = REPORT_LEARNING_SECONDS + 301;
+       t <= REPORT_LEARNING_SECONDS + 310; t++) {
+    if (poll(&c, SEN6X_TEMPERATURE, t, 32, REPORT_ADAPTIVE)) {
+      alarm = t;
+    }
+  }
+  assert(alarm == REPORT_LEARNING_SECONDS + 302);
+
+  // A noisier location must also adapt without a new learning state.
+  for (unsigned t = REPORT_LEARNING_SECONDS + 311;
+       t <= REPORT_LEARNING_SECONDS + 700; t++) {
+    poll(&c, SEN6X_TEMPERATURE, t, 32 + ((int)(t % 3) - 1), REPORT_ADAPTIVE);
+  }
+  assert(c.stats.threshold > 6);
+}
+
+static void test_relative_noise(void) {
+  report_channel_t a = {0}, b = {0};
+  for (unsigned t = 0; t <= 3600; t++) {
+    float value = 100 + ((int)(t % 3) - 1) * 5;
+    poll(&a, SEN6X_VOC_INDEX, t, value, REPORT_ADAPTIVE_LEARNING);
+    poll(&b, SEN6X_VOC_INDEX, t, 3 * value, REPORT_ADAPTIVE_LEARNING);
+  }
+  reporting_sent(&a, 3600, 100);
+  reporting_sent(&b, 3600, 300);
+  poll(&a, SEN6X_VOC_INDEX, 3601, 100, REPORT_ADAPTIVE);
+  poll(&b, SEN6X_VOC_INDEX, 3601, 300, REPORT_ADAPTIVE);
+  assert(a.stats.threshold > 30);
+  assert(fabsf(b.stats.threshold / a.stats.threshold - 3) < 0.001f);
 }
 
 int main(void) {
-  test_reporting_modes();
-  test_stable();
-  test_changes();
-  test_learning();
-  test_sparse_particles();
-  test_urgent_change();
-  test_retry_and_cyclic();
+  test_learning_clock();
+  test_learning_is_cyclic_even_during_events();
+  test_half_hour_and_spikes();
+  test_fast_events_and_recovery();
+  test_sustained_small_change();
+  test_contaminated_day();
+  test_noise_and_gaps();
+  test_relocation();
+  test_relative_noise();
 }

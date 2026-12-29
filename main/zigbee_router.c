@@ -28,7 +28,7 @@ static const char *TAG = "zigbee_router";
 static const zigbee_sensor_profile_t *s_profile;
 static report_config_t s_config;
 static report_channel_t s_channels[REPORT_COUNT];
-static uint32_t s_learning_started_s;
+static report_learning_t s_learning;
 static report_mode_t s_mode = REPORT_ADAPTIVE_LEARNING;
 
 static EventGroupHandle_t s_events;
@@ -42,7 +42,7 @@ static uint8_t s_last_network_status = UINT8_MAX;
 
 static void reset_reporting(void) {
   memset(s_channels, 0, sizeof(s_channels));
-  s_learning_started_s = 0;
+  s_learning = (report_learning_t){0};
 }
 
 static bool initialized(void) {
@@ -275,7 +275,8 @@ esp_err_t zigbee_router_start(const zigbee_sensor_profile_t *profile) {
                       ESP_ERR_INVALID_ARG, TAG, "Incomplete sensor profile");
 
   s_profile = profile;
-  s_config = (report_config_t){true, profile->interval_s, 3600, 60};
+  s_config =
+      (report_config_t){true, profile->interval_s, REPORT_DEFAULT_MAXIMUM_S};
 
   s_events = xEventGroupCreate();
   ESP_RETURN_ON_FALSE(s_events != NULL, ESP_ERR_NO_MEM, TAG,
@@ -304,8 +305,7 @@ bool zigbee_router_poll_settings(uint8_t *interval_days) {
 
   report_config_t next;
   if (zigbee_sensor_reporting(&next)) {
-    if (next.adaptive != s_config.adaptive ||
-        next.learning_minutes != s_config.learning_minutes) {
+    if (next.adaptive != s_config.adaptive) {
       reset_reporting();
     }
     s_config = next;
@@ -330,7 +330,7 @@ static esp_err_t configure_reporting(router_command_t command, uint16_t value,
     ok = true;
     break;
   case ROUTER_SET_REPORT:
-    ok = value <= config->maximum_s && zigbee_sensor_set_interval(false, value);
+    ok = zigbee_sensor_set_interval(false, value);
     break;
   case ROUTER_SET_CLEANING:
     ok = zigbee_sensor_set_interval(true, value);
@@ -339,18 +339,14 @@ static esp_err_t configure_reporting(router_command_t command, uint16_t value,
     ok = zigbee_sensor_set_reporting(SENSOR_ADAPTIVE_ATTRIBUTE, value);
     break;
   case ROUTER_SET_MAXIMUM:
-    ok = value >= config->minimum_s &&
-         zigbee_sensor_set_reporting(SENSOR_MAX_INTERVAL_ATTRIBUTE, value);
-    break;
-  case ROUTER_SET_LEARNING:
-    ok = zigbee_sensor_set_reporting(SENSOR_LEARNING_ATTRIBUTE, value);
+    ok = zigbee_sensor_set_reporting(SENSOR_MAX_INTERVAL_ATTRIBUTE, value);
     break;
   default:
     return ESP_ERR_INVALID_ARG;
   }
 
   if (!ok || !zigbee_sensor_reporting(config) ||
-      !zigbee_sensor_settings(&config->minimum_s, &reply->clean_days)) {
+      !zigbee_sensor_settings(&config->interval_s, &reply->clean_days)) {
     return ESP_FAIL;
   }
   return ESP_OK;
@@ -374,7 +370,6 @@ static esp_err_t execute_router_command_locked(router_command_t command,
   case ROUTER_SET_CLEANING:
   case ROUTER_SET_ADAPTIVE:
   case ROUTER_SET_MAXIMUM:
-  case ROUTER_SET_LEARNING:
     return configure_reporting(command, value, reply);
   case ROUTER_CLEAN:
     if (!zigbee_sensor_request_clean()) {
@@ -488,11 +483,10 @@ void zigbee_router_publish(const sen6x_reading_t *reading, bool fresh) {
   }
 
   uint32_t now = esp_timer_get_time() / 1000000;
-  if (fresh && !s_learning_started_s) {
-    s_learning_started_s = now;
+  if (fresh) {
+    reporting_learn(&s_learning, now);
   }
-  report_mode_t mode = reporting_mode(
-      &s_config, s_learning_started_s ? now - s_learning_started_s : 0);
+  report_mode_t mode = reporting_mode(&s_config, s_learning.elapsed_s);
   const float *values = &reading->sample.values[REPORT_FIRST];
   bool send[REPORT_COUNT];
   float output[REPORT_COUNT];

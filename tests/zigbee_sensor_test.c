@@ -125,12 +125,12 @@ ezb_zcl_report_attr_cmd_req(const ezb_zcl_report_attr_cmd_t *command) {
 }
 
 static void test_configuration_failures(void) {
-  report_config_t current = {true, 30, 3600, 60};
-  for (int id = 7; id <= 10; id++) {
+  report_config_t current = {true, 30, 3600};
+  for (int id = 7; id <= 9; id++) {
     s_missing = id;
     assert(!zigbee_sensor_reporting(&current));
-    assert(current.minimum_s == 30 && current.maximum_s == 3600 &&
-           current.learning_minutes == 60 && current.adaptive);
+    assert(current.interval_s == 30 && current.maximum_s == 3600 &&
+           current.adaptive);
   }
   s_missing = -1;
   s_read_error = true;
@@ -143,7 +143,7 @@ static void test_configuration_failures(void) {
   assert(zigbee_sensor_reporting(&current) && current.maximum_s == 1800);
 
   s_seconds = 3600;
-  assert(!zigbee_sensor_reporting(&current));
+  assert(zigbee_sensor_reporting(&current));
   s_seconds = 120;
   s_adaptive = 255;
   assert(!zigbee_sensor_reporting(&current));
@@ -241,10 +241,10 @@ int main(void) {
   assert(!zigbee_sensor_set_reporting(10, 121));
   assert(zigbee_sensor_set_reporting(8, 1));
   assert(zigbee_sensor_set_reporting(9, 1800));
-  assert(zigbee_sensor_set_reporting(10, 60));
+  assert(!zigbee_sensor_set_reporting(10, 1440));
   assert(zigbee_sensor_reporting(&config));
   assert(config.adaptive && config.maximum_s == 1800 &&
-         config.learning_minutes == 60 && config.minimum_s == 120);
+         config.interval_s == 120);
 
   zigbee_sensor_status(1, 2, 0x00200810, 3, false);
   assert(zigbee_sensor_measurement(&fields[0], NAN, false));

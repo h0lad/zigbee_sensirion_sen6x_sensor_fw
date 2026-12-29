@@ -118,7 +118,7 @@ class SerialClientPseudoTerminalTest(unittest.TestCase):
 
         self.cli("set", "adaptive_reporting", "0")
         self.cli("set", "report_max_interval", "1800")
-        self.cli("set", "report_learning_period", "45")
+        self.cli("set", "report_learning_period", "45", code=1)
 
         self.assertEqual(
             json.loads(self.cli("settings").stdout),
@@ -128,7 +128,7 @@ class SerialClientPseudoTerminalTest(unittest.TestCase):
                 "auto_clean_interval": 7,
                 "adaptive_reporting": False,
                 "report_max_interval": 1800,
-                "report_learning_period": 45,
+                "report_learning_period": 1440,
             },
         )
 

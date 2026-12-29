@@ -217,7 +217,6 @@ static int execute(char *out, size_t size, char *cmd,
                     "\"router\",\"reporting\",\"settings\","
                     "\"set adaptive_reporting 0..1\","
                     "\"set report_max_interval 300..3600\","
-                    "\"set report_learning_period 5..120\","
                     "\"set report_interval "
                     "5..3600\",\"set auto_clean_interval 0..254\","
                     "\"clean\",\"publish\",\"pair\"]}");
@@ -274,9 +273,6 @@ static int execute(char *out, size_t size, char *cmd,
     } else if (!strcmp(cmd + 4, "report_max_interval") && value >= 300 &&
                value <= 3600) {
       action = ROUTER_SET_MAXIMUM;
-    } else if (!strcmp(cmd + 4, "report_learning_period") && value >= 5 &&
-               value <= REPORT_MAX_MINUTES) {
-      action = ROUTER_SET_LEARNING;
     } else if (!strcmp(cmd + 4, "auto_clean_interval") && value <= 254) {
       action = ROUTER_SET_CLEANING;
     } else {
@@ -301,9 +297,8 @@ static int execute(char *out, size_t size, char *cmd,
 
   if (action == ROUTER_SETTINGS || !strncmp(cmd, "set ", 4)) {
     const report_config_t *config = &reply.reporting;
-    if ((action == ROUTER_SET_REPORT && config->minimum_s != value) ||
+    if ((action == ROUTER_SET_REPORT && config->interval_s != value) ||
         (action == ROUTER_SET_MAXIMUM && config->maximum_s != value) ||
-        (action == ROUTER_SET_LEARNING && config->learning_minutes != value) ||
         (action == ROUTER_SET_ADAPTIVE && config->adaptive != value) ||
         (action == ROUTER_SET_CLEANING && reply.clean_days != value)) {
       return error_json(out, size, "readback_mismatch");
@@ -314,9 +309,9 @@ static int execute(char *out, size_t size, char *cmd,
         "{\"ok\":true,\"report_interval\":%u,\"auto_clean_interval\":%u,"
         "\"adaptive_reporting\":%s,\"report_max_interval\":%u,\"report_"
         "learning_period\":%u}",
-        config->minimum_s, reply.clean_days,
+        config->interval_s, reply.clean_days,
         config->adaptive ? "true" : "false", config->maximum_s,
-        config->learning_minutes);
+        REPORT_LEARNING_MINUTES);
   }
 
   return snprintf(out, size, "{\"ok\":true,\"queued\":true}");

@@ -5,7 +5,7 @@
 #include "serial_protocol.h"
 #include "zigbee_router.h"
 
-static report_config_t s_config = {true, 30, 3600, 60};
+static report_config_t s_config = {true, 30, 3600};
 static uint8_t s_clean_days;
 static unsigned s_actions;
 
@@ -15,13 +15,11 @@ esp_err_t zigbee_router_command(router_command_t cmd, uint16_t value,
                                 router_reply_t *reply) {
   s_actions++;
   if (cmd == ROUTER_SET_REPORT) {
-    s_config.minimum_s = value;
+    s_config.interval_s = value;
   } else if (cmd == ROUTER_SET_MAXIMUM) {
     s_config.maximum_s = value;
   } else if (cmd == ROUTER_SET_ADAPTIVE) {
     s_config.adaptive = value;
-  } else if (cmd == ROUTER_SET_LEARNING) {
-    s_config.learning_minutes = value;
   } else if (cmd == ROUTER_SET_CLEANING) {
     s_clean_days = value;
   } else if (cmd == ROUTER_PAIR) {
@@ -119,7 +117,8 @@ int main(int argc, char **argv) {
   assert(strstr(request("pair", &sample), "\"ok\":false"));
   assert(strstr(request("router", NULL),
                 "\"reporting_status\":\"ADAPTIVE_LEARNING\""));
-  assert(strstr(request("router", NULL), "\"ota_received\":96,\"ota_total\":1024"));
+  assert(strstr(request("router", NULL),
+                "\"ota_received\":96,\"ota_total\":1024"));
   assert(strstr(request("router", NULL), "\"last_network_status\":null"));
   assert(strstr(request("read", &sample), "\"temperature\":-3.25"));
   assert(strstr(request("mass", &sample), "\"pm25\":13.5"));

@@ -11,12 +11,17 @@ const require = createRequire(converterUrl);
 const {prepareDefinition} = require('zigbee-herdsman-converters');
 const {Zcl} = require('zigbee-herdsman');
 
+function exposesFor(definition, device) {
+  return typeof definition.exposes === 'function'
+             ? definition.exposes(device) : definition.exposes;
+}
+
 test('Zigbee2MQTT accepts every external definition', () => {
   for (const definition of definitions) {
     const prepared =
         prepareDefinition({...definition, externalConverterName : 'sen6x.mjs'});
     assert.equal(prepared.model, definition.model);
-    assert.equal(prepared.exposes.length, definition.exposes.length);
+    assert.equal(exposesFor(prepared).length, exposesFor(definition).length);
     assert.deepEqual(
         prepared.ota,
         definition.model === 'SEN6x-Router'
@@ -29,7 +34,7 @@ test('particle headings show diameter ranges without changing MQTT keys', () => 
   const definition = definitions.find(d => d.model === 'SEN6x-Router');
   const prepared =
       prepareDefinition({...definition, externalConverterName : 'sen6x.mjs'});
-  const bands = prepared.exposes.filter(e => e.property?.startsWith('particles_'));
+  const bands = exposesFor(prepared).filter(e => e.property?.startsWith('particles_'));
   assert.deepEqual(bands.map(e => [e.property, e.label]), [
     ['particles_03_05', 'Particles 0.3–0.5 µm'],
     ['particles_05_1', 'Particles 0.5–1 µm'],
@@ -65,7 +70,7 @@ test('all sensor variants expose their available measurements', () => {
       'temperature', 'humidity', 'co2', 'voc_index', 'nox_index',
       'formaldehyde', 'particles_03_05', 'particles_05_1', 'particles_1_25',
       'particles_25_4', 'particles_4_10', 'report_interval',
-      'adaptive_reporting', 'report_max_interval', 'report_learning_period',
+      'adaptive_reporting', 'report_max_interval',
       'auto_clean_interval', 'manual_clean', 'sensor_model', 'sensor_status'
     ],
   };
@@ -75,7 +80,7 @@ test('all sensor variants expose their available measurements', () => {
   for (const definition of definitions) {
     assert.deepEqual(definition.zigbeeModel, [ definition.model ]);
     assert.deepEqual(
-        definition.exposes.filter((entry) => entry.category !== 'diagnostic')
+        exposesFor(definition).filter((entry) => entry.category !== 'diagnostic')
             .map((entry) => entry.property),
         properties[definition.model.replace('-Router', '')]);
   }
@@ -177,14 +182,15 @@ test(
               Zcl.Utils.getCluster('sen6xSensor', undefined, customClusters);
           for (const [name, value] of Object.entries({
                  manualClean : 1, cleanInterval : 7, reportInterval : 30,
-                 adaptiveReporting : 1, reportMaxInterval : 3600,
-                 reportLearningPeriod : 60
+                 adaptiveReporting : 1, reportMaxInterval : 1800
                })) {
             assert.equal(Zcl.Utils.processAttributeWrite(attributes[name], value),
                          value);
           }
           assert.throws(() => Zcl.Utils.processAttributeWrite(
                             attributes.sensorState, 1), /not writable/);
+          assert.throws(() => Zcl.Utils.processAttributeWrite(
+                            attributes.reportLearningPeriod, 1440), /not writable/);
         }
         assert.equal(saved, true);
         assert.ok(
@@ -194,10 +200,10 @@ test(
 
         const universal = definition.model === 'SEN6x-Router';
         assert.equal(bindings.length,
-                     universal ? 12 : definition.exposes.length);
+                     universal ? 12 : exposesFor(definition).length);
         assert.equal(
             reports.reduce((count, report) => count + report.config.length, 0),
-            universal ? 16 : definition.exposes.length);
+            universal ? 16 : exposesFor(definition).length);
 
         for (const report of reports) {
           if (report.cluster === 'sen6xSensor') {
@@ -225,8 +231,8 @@ test(
           }
         }
 
-        assert.equal(reads.length, universal ? definition.exposes.length + 13
-                                             : definition.exposes.length * 2);
+        assert.equal(reads.length, universal ? exposesFor(definition).length + 13
+                                             : exposesFor(definition).length * 2);
       }
     });
 
@@ -236,7 +242,7 @@ test(
       const definition =
           definitions.find((entry) => entry.model === 'SEN6x-Router');
       const measurementProperties =
-          definition.exposes.filter((entry) => !entry.category)
+          exposesFor(definition).filter((entry) => !entry.category)
               .map((entry) => entry.property)
               .filter((property) => !property.startsWith('sensor_'));
       const models = [ 'SEN62', 'SEN63C', 'SEN65', 'SEN66', 'SEN68', 'SEN69C' ];
@@ -467,7 +473,7 @@ test(
 test('reporting status follows the device during learning', () => {
   const definition = definitions.at(-1);
   const modes = [ 'CYCLIC', 'ADAPTIVE_LEARNING', 'ADAPTIVE' ];
-  assert.deepEqual(definition.exposes.find(e => e.property === 'reporting_status').values, modes);
+  assert.deepEqual(exposesFor(definition).find(e => e.property === 'reporting_status').values, modes);
   for (const [reportingStatus, expected] of [...modes, null].entries()) {
     assert.deepEqual(receive(definition, 'sen6xSensor', {reportingStatus}),
                      {reporting_status : expected});
@@ -482,7 +488,7 @@ test(
         adaptiveReporting : 0,
         reportingStatus : 0,
         reportMaxInterval : 3600,
-        reportLearningPeriod : 60,
+        reportLearningPeriod : 1440,
         reportInterval : 30
       };
       const reports = [];
@@ -514,24 +520,25 @@ test(
         assert.ok(status.config.every(r => r.maximumReportInterval === 3600));
         assert.ok(status.config.some(r => r.attribute === 'reportingStatus'));
         assert.ok(!status.config.some(r => r.attribute === 'routerStatistics'));
-        assert.ok(!definition.exposes.some(e => e.property === 'network_state'));
+        assert.ok(!exposesFor(definition).some(e => e.property === 'network_state'));
       }
 
-      await set('report_learning_period', 120);
+      const learning = exposesFor(definition).find(e => e.property === 'report_learning_period');
+      assert.equal(learning.category, 'diagnostic');
+      assert.equal(learning.access, 5);
+      assert.equal(definition.toZigbee.find(c => c.key.includes('report_learning_period')).convertSet, undefined);
       await set('report_max_interval', 1800);
       await set('report_interval', 60);
       assert.equal(reports.length, 12);
       const state = receive(definition, 'sen6xSensor', settings);
       assert.equal(state.adaptive_reporting, true);
       assert.equal(state.report_max_interval, 1800);
-      assert.equal(state.report_learning_period, 120);
-      await assert.rejects(set('report_interval', 3600));
-      await assert.rejects(set('report_learning_period', 121));
+      assert.equal(state.report_learning_period, 1440);
+      await set('report_interval', 3600); // Cyclic interval is independent of the adaptive heartbeat.
       await assert.rejects(set('adaptive_reporting', 'false'));
       await assert.rejects(set('report_max_interval', 299));
       endpoint.read = async () => ({reportInterval : 3600});
-      await assert.rejects(set('report_max_interval', 1800));
-      await assert.rejects(set('report_learning_period', 60));
+      await assert.rejects(set('report_max_interval', 1800), /did not confirm/);
     });
 
 test('reporting setup distinguishes old firmware from a failed read',
@@ -586,10 +593,102 @@ test('reject corrupt reporting settings and failed writes', async () => {
     })
   };
   for (const [key, value] of [[ 'adaptive_reporting', true ],
-                              [ 'report_max_interval', 1800 ],
-                              [ 'report_learning_period', 60 ]]) {
+                              [ 'report_max_interval', 1800 ]]) {
     const control = definition.toZigbee.find(item => item.key.includes(key));
     await assert.rejects(control.convertSet(null, key, value, {device}),
                          /device unavailable/);
   }
+});
+
+
+test('one universal converter shows only capabilities of the detected SEN6x model', () => {
+  const definition = definitions.at(-1);
+  let sensorModel;
+  const endpoint = {
+    getClusterAttributeValue: () => sensorModel,
+    saveClusterAttributeKeyValue: (cluster, data) => { sensorModel = data.sensorModel; },
+  };
+  const device = {getEndpoint: () => endpoint};
+  const names = () => exposesFor(definition, device).map(expose => expose.property);
+  assert.ok(names().includes('formaldehyde')); // Undetected hardware: preserve discovery.
+  const status = definition.fromZigbee.find(c => c.cluster === 'sen6xSensor');
+  let changed = 0;
+  const meta = {device, deviceExposesChanged: () => changed++};
+  for (const [model, gas, co2, formaldehyde] of [
+    [0, false, false, false], [1, false, true, false],
+    [2, true, false, false], [3, true, true, false],
+    [4, true, false, true], [5, true, true, true],
+  ]) {
+    sensorModel = model; // Herdsman can cache an attribute before calling convert.
+    const message = {data: {sensorModel: model}, endpoint};
+    status.convert(definition, message, null, {}, meta);
+    assert.equal(names().includes('co2'), co2);
+    assert.equal(names().includes('voc_index'), gas);
+    assert.equal(names().includes('nox_index'), gas);
+    assert.equal(names().includes('formaldehyde'), formaldehyde);
+    assert.ok(names().includes('particles_03_05'));
+    status.convert(definition, message, null, {}, meta);
+    assert.equal(changed, model + 1); // No repeated expose rebuild on identical reports.
+  }
+  status.convert(definition, {data: {sensorModel: 255, sensorState: 0}, endpoint}, null, {}, meta);
+  assert.equal(sensorModel, 5); // Preserve known capabilities while unplugged.
+  assert.equal(changed, 6);
+});
+
+test('read-only learning duration also displays values from older firmware', () => {
+  assert.equal(receive(definitions.at(-1), 'sen6xSensor', {reportLearningPeriod: 60})
+                   .report_learning_period, 60);
+  assert.equal(receive(definitions.at(-1), 'sen6xSensor', {reportLearningPeriod: 1440})
+                   .report_learning_period, 1440);
+});
+
+
+test('universal configuration skips measurements absent from detected hardware', async () => {
+  const definition = definitions.at(-1);
+  for (const [sensorModel, gas, co2, formaldehyde] of [
+    [0, false, false, false], [1, false, true, false],
+    [2, true, false, false], [3, true, true, false],
+    [4, true, false, true], [5, true, true, true],
+  ]) {
+    const reads = [];
+    const endpoints = new Map();
+    const device = {
+      addCustomCluster: () => {}, save: async () => {},
+      getEndpoint: id => {
+        if (!endpoints.has(id)) endpoints.set(id, {
+          ID: id, bind: async () => {}, configureReporting: async () => {},
+          saveClusterAttributeKeyValue: () => {},
+          read: async (cluster, attributes) => {
+            reads.push({id, cluster, attributes});
+            if (attributes.includes('adaptiveReporting')) return {adaptiveReporting: 1};
+            if (attributes.includes('sensorModel')) return {sensorModel, reportInterval: 30};
+            if (attributes.includes('reportingStatus')) return {reportingStatus: 1};
+            return {};
+          },
+        });
+        return endpoints.get(id);
+      },
+    };
+    await definition.configure(device, {});
+    assert.equal(reads.some(r => r.cluster === 'msCO2'), co2);
+    assert.equal(reads.some(r => r.id === 5), gas);
+    assert.equal(reads.some(r => r.id === 6), gas);
+    assert.equal(reads.some(r => r.id === 7), formaldehyde);
+    assert.ok(reads.some(r => r.id === 12));
+  }
+});
+
+
+test('hot reload registers the custom cluster before reading new attributes', async () => {
+  const definition = definitions.at(-1);
+  let cluster;
+  const device = {
+    addCustomCluster: (name, value) => { cluster = value; },
+    getEndpoint: () => ({read: async (name, attributes) => {
+      assert.ok(cluster.attributes.reportingStatus);
+      assert.deepEqual(attributes, ['reportingStatus']);
+    }}),
+  };
+  const converter = definition.toZigbee.find(c => c.key.includes('reporting_status'));
+  await converter.convertGet(null, 'reporting_status', {device});
 });

@@ -9,6 +9,7 @@ const access = exposes.access;
 const sensorStates =
     [ 'absent', 'starting', 'ready', 'unsupported', 'error', 'cleaning' ];
 const reportingStates = [ 'CYCLIC', 'ADAPTIVE_LEARNING', 'ADAPTIVE' ];
+const announcedModels = new WeakMap();
 const particleStates = [
   'unavailable', 'partial', 'complete', 'fan_warning', 'fault_latched',
   'status_unknown'
@@ -35,7 +36,8 @@ const sensorCluster = {
     reportInterval : writable('reportInterval', 7, Zcl.DataType.UINT16),
     adaptiveReporting : writable('adaptiveReporting', 8, Zcl.DataType.BOOLEAN),
     reportMaxInterval : writable('reportMaxInterval', 9, Zcl.DataType.UINT16),
-    reportLearningPeriod : writable('reportLearningPeriod', 10, Zcl.DataType.UINT16),
+    reportLearningPeriod :
+        {name : 'reportLearningPeriod', ID : 10, type : Zcl.DataType.UINT16},
     reportingStatus :
         {name : 'reportingStatus', ID : 11, type : Zcl.DataType.ENUM8},
   },
@@ -70,12 +72,14 @@ const measurements =
         endpoint : 5,
         property : 'voc_index',
         label : 'VOC index',
+        description : 'Sensirion VOC index',
         requires : 'gas'
       },
       {
         endpoint : 6,
         property : 'nox_index',
         label : 'NOx index',
+        description : 'Sensirion NOx index',
         requires : 'gas'
       },
       {
@@ -147,6 +151,30 @@ const variants = [
   {name : 'SEN69C', gas : true, co2 : true, formaldehyde : true},
 ];
 
+function sensorEndpoint(device) {
+  // Converter hot reload does not run the extension's start hook. Refresh the
+  // custom schema before reads/writes so newly added attributes are known.
+  device.addCustomCluster?.('sen6xSensor', sensorCluster);
+  return device.getEndpoint(1);
+}
+
+function detectedVariant(device) {
+  const model = device?.getEndpoint?.(1)?.getClusterAttributeValue?.(
+      'sen6xSensor', 'sensorModel');
+  return variants[model];
+}
+
+function available(field, detected) {
+  return !detected || !field.requires || field.requires === 'universal' ||
+         Boolean(detected[field.requires]);
+}
+
+function cacheModel(endpoint, sensorModel) {
+  if (variants[sensorModel]) {
+    endpoint?.saveClusterAttributeKeyValue?.('sen6xSensor', {sensorModel});
+  }
+}
+
 function normalize(value, scale = 1, invalid, decimals = 2) {
   if (!Number.isFinite(value) || value === invalid) {
     return null;
@@ -175,7 +203,7 @@ const adaptiveSettings = [
   {
     key : 'adaptive_reporting',
     attribute : 'adaptiveReporting',
-    description : 'Report periodically while learning, then report sustained changes'
+    description : 'Learn background noise with cyclic reports, then report relative changes and a periodic heartbeat'
   },
   {
     key : 'report_max_interval',
@@ -183,15 +211,16 @@ const adaptiveSettings = [
     min : 300,
     max : 3600,
     unit : 's',
-    description : 'Maximum time between measurement reports'
+    description : 'Periodic interval after learning (default 1800 s). Events report sooner; each report restarts the timer.'
   },
   {
     key : 'report_learning_period',
     attribute : 'reportLearningPeriod',
     min : 5,
-    max : 120,
+    max : 1440,
+    readonly : true,
     unit : 'min',
-    description : 'Rolling noise estimation window'
+    description : 'Learning duration reported by the device; updated firmware uses 1440 minutes (24 hours)'
   },
 ];
 
@@ -306,11 +335,12 @@ function decodeStatus({
   return result;
 }
 
-function measurementExpose({cluster, property, label, unit}) {
+function measurementExpose({cluster, property, label, unit, description}) {
   const expose = cluster === 'genAnalogInput'
                      ? e.numeric(property, access.STATE_GET)
                      : e[property]().withAccess(access.STATE_GET);
   if (label) expose.withLabel(label);
+  if (description) expose.withDescription(description);
   return unit ? expose.withUnit(unit) : expose;
 }
 
@@ -354,7 +384,18 @@ function createDefinition(variant) {
     fromZigbee.push({
       cluster : 'sen6xSensor',
       type : [ 'attributeReport', 'readResponse' ],
-      convert : (model, message) => decodeStatus(message.data),
+      convert : (model, message, publish, options, meta) => {
+        const sensorModel = message.data.sensorModel;
+        const device = meta?.device;
+        cacheModel(device?.getEndpoint?.(1) ?? message.endpoint, sensorModel);
+        // Herdsman may already have cached the new model before conversion.
+        if (device && variants[sensorModel] &&
+            announcedModels.get(device) !== sensorModel) {
+          announcedModels.set(device, sensorModel);
+          meta.deviceExposesChanged?.();
+        }
+        return decodeStatus(message.data);
+      },
     });
 
     sensors.push(
@@ -365,11 +406,11 @@ function createDefinition(variant) {
             .withValueMax(3600)
             .withValueStep(1)
             .withDescription(
-                'Cyclic and learning interval, then minimum interval for adaptive reports.'));
+                'Cyclic reporting interval, also used while learning.'));
     controls.push({
       key : [ 'report_interval' ],
       convertGet : async (entity, key, meta) => {
-        await meta.device.getEndpoint(1).read('sen6xSensor',
+        await sensorEndpoint(meta.device).read('sen6xSensor',
                                               [ 'reportInterval' ]);
       },
       convertSet : async (entity, key, value, meta) => {
@@ -377,11 +418,8 @@ function createDefinition(variant) {
           throw new Error('Report interval must be 5–3600 whole seconds');
         }
 
-        const endpoint = meta.device.getEndpoint(1);
+        const endpoint = sensorEndpoint(meta.device);
         const managed = await readReporting(endpoint);
-        if (managed && value > managed.reportMaxInterval) {
-          throw new Error('Minimum interval exceeds report_max_interval');
-        }
         await endpoint.write('sen6xSensor', {reportInterval : value});
         const actual = await endpoint.read('sen6xSensor', [ 'reportInterval' ]);
         if (actual.reportInterval !== value) {
@@ -401,42 +439,39 @@ function createDefinition(variant) {
       },
     });
 
-    for (const {key, attribute, min, max, unit, description} of
+    for (const {key, attribute, min, max, unit, description, readonly} of
              adaptiveSettings) {
-      const control = unit ? e.numeric(key, access.ALL)
+      const control = unit ? e.numeric(key, readonly ? access.STATE_GET
+                                                     : access.ALL)
                                  .withUnit(unit)
                                  .withValueMin(min)
                                  .withValueMax(max)
                                  .withValueStep(1)
                            : e.binary(key, access.ALL, true, false);
-      sensors.push(control.withCategory('config').withDescription(description));
-      controls.push({
+      sensors.push(control.withCategory(readonly ? 'diagnostic' : 'config')
+                       .withDescription(description));
+      const converter = {
         key : [ key ],
         convertGet : async (entity, key, meta) => {
-          await meta.device.getEndpoint(1).read('sen6xSensor', [ attribute ]);
+          await sensorEndpoint(meta.device).read('sen6xSensor', [ attribute ]);
         },
-        convertSet : async (entity, key, value, meta) => {
-          const endpoint = meta.device.getEndpoint(1);
+      };
+      if (!readonly) {
+        converter.convertSet = async (entity, key, value, meta) => {
+          const endpoint = sensorEndpoint(meta.device);
           if (unit ? !Number.isInteger(value) || value < min || value > max
                    : typeof value !== 'boolean') {
             throw new Error('Invalid ' + key);
           }
-          if (key === 'report_max_interval') {
-            const current =
-                await endpoint.read('sen6xSensor', [ 'reportInterval' ]);
-            if (value < current.reportInterval) {
-              throw new Error('Maximum interval is below report_interval');
-            }
-          }
-
           await endpoint.write('sen6xSensor', {[attribute] : Number(value)});
           const actual = await endpoint.read('sen6xSensor', [ attribute ]);
           if (decodeStatus(actual)[key] !== value) {
             throw new Error('Device did not confirm ' + key);
           }
           return {state : {[key] : value}};
-        }
-      });
+        };
+      }
+      controls.push(converter);
     }
 
     sensors.push(
@@ -451,7 +486,7 @@ function createDefinition(variant) {
     controls.push({
       key : [ 'auto_clean_interval' ],
       convertGet : async (entity, key, meta) => {
-        await meta.device.getEndpoint(1).read('sen6xSensor',
+        await sensorEndpoint(meta.device).read('sen6xSensor',
                                               [ 'cleanInterval' ]);
       },
       convertSet : async (entity, key, value, meta) => {
@@ -459,7 +494,7 @@ function createDefinition(variant) {
           throw new Error('Cleaning interval must be 0–254 whole days');
         }
 
-        const endpoint = meta.device.getEndpoint(1);
+        const endpoint = sensorEndpoint(meta.device);
         await endpoint.write('sen6xSensor', {cleanInterval : value});
         await endpoint.read('sen6xSensor', [ 'cleanInterval' ]);
       },
@@ -477,7 +512,7 @@ function createDefinition(variant) {
           throw new Error('Fan cleaning requires START and a ready sensor');
         }
 
-        await meta.device.getEndpoint(1).write('sen6xSensor',
+        await sensorEndpoint(meta.device).write('sen6xSensor',
                                                {manualClean : 1});
       },
     });
@@ -555,6 +590,7 @@ function createDefinition(variant) {
         key : [...properties.keys() ],
         convertGet : async (entity, key, meta) => {
           const sensor = properties.get(key);
+          if (sensor.cluster === 'sen6xSensor') sensorEndpoint(meta.device);
           await meta.device.getEndpoint(sensor.endpoint).read(sensor.cluster, [
             sensor.attribute
           ]);
@@ -562,11 +598,20 @@ function createDefinition(variant) {
       },
       ...controls
     ],
-    exposes : sensors,
+    exposes : variant.universal
+                  ? (device) => {
+                      const detected = detectedVariant(device);
+                      return sensors.filter(expose => {
+                        const field = properties.get(expose.property);
+                        return !field || available(field, detected);
+                      });
+                    }
+                  : sensors,
     configure : async (device, coordinatorEndpoint) => {
       const endpoint = device.getEndpoint(1);
       let seconds = 30;
       let managed;
+      let detected;
 
       if (variant.universal) {
         device.addCustomCluster('sen6xSensor', sensorCluster);
@@ -607,6 +652,8 @@ function createDefinition(variant) {
           'sensorModel', 'sensorState', 'deviceStatus', 'particleStatus',
           'cleanInterval', 'reportInterval'
         ]);
+        cacheModel(endpoint, settings?.sensorModel);
+        detected = variants[settings?.sensorModel];
         if (validInterval(settings?.reportInterval)) {
           seconds = settings.reportInterval;
         }
@@ -615,6 +662,7 @@ function createDefinition(variant) {
       }
 
       for (const field of fields) {
+        if (!available(field, detected)) continue;
         const target = device.getEndpoint(field.endpoint);
         const missingOptionalEndpoint =
             !target && field.requires === 'universal';

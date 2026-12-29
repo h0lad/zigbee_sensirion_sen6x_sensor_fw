@@ -34,72 +34,154 @@ static float median(float *values, unsigned count) {
   return (values[(count - 1) / 2] + values[count / 2]) * 0.5f;
 }
 
-static float learned_noise(const report_channel_t *c, unsigned capacity) {
-  static float scratch[REPORT_MAX_MINUTES * REPORT_WINDOWS_PER_MINUTE];
-  unsigned n = 0;
-  for (unsigned i = 0; i < c->history && i < capacity; i++) {
-    float difference = c->differences[i];
-    if (isfinite(difference)) {
-      scratch[n++] = difference;
-    }
+static float mad(float *values, unsigned count) {
+  float center = median(values, count);
+  for (unsigned i = 0; i < count; i++) {
+    values[i] = fabsf(values[i] - center);
   }
-
-  if (n < 12) {
-    return NAN;
-  }
-
-  float center = median(scratch, n);
-  for (unsigned i = 0; i < n; i++) {
-    scratch[i] = fabsf(scratch[i] - center);
-  }
-
-  return 1.4826f * median(scratch, n) / sqrtf(2);
+  return 1.4826f * median(values, count);
 }
 
-static bool observe(report_channel_t *c, unsigned capacity, uint32_t window,
+static float noise_scale(sen6x_value_t field, float level) {
+  const sensitivity_t *limit = &sensitivity[field];
+  // Fractional variation for concentration channels. Temperature uses an
+  // absolute scale because ratios of degrees Celsius depend on the zero point.
+  return limit->relative > 0
+             ? fmaxf(fabsf(level), limit->minimum / limit->relative)
+             : 1;
+}
+
+static void update_noise(report_channel_t *c) {
+  float scratch[REPORT_HISTORY_BUCKETS + 1];
+  unsigned count = 0;
+  for (unsigned i = 0; i < REPORT_HISTORY_BUCKETS; i++) {
+    if (isfinite(c->noise_history[i])) {
+      scratch[count++] = c->noise_history[i];
+    }
+  }
+  // Use provisional minute estimates until half-hour buckets are available.
+  if (c->minutes) {
+    float minutes[30];
+    for (unsigned i = 0; i < c->minutes; i++) {
+      minutes[i] = c->minute_noise[i];
+    }
+    scratch[count++] = median(minutes, c->minutes);
+  }
+  c->noise_ratio = count ? median(scratch, count) : NAN;
+  if (c->local_minutes >= 3) {
+    unsigned n = c->local_minutes < 5 ? c->local_minutes : 5;
+    float local[5];
+    for (unsigned i = 0; i < n; i++) {
+      local[i] = c->local_noise[i];
+    }
+    float current = median(local, n);
+    // A changed environment must not inherit yesterday's noise floor for a
+    // whole day. Three or more full minutes provide a robust local fallback.
+    if (!isfinite(c->noise_ratio) || current > 2 * c->noise_ratio ||
+        2 * current < c->noise_ratio) {
+      c->noise_ratio = current;
+    }
+  }
+}
+
+static void observe(report_channel_t *c, sen6x_value_t field, uint32_t now,
                     float value) {
-  if (!c->count && !c->history) {
-    c->window = window;
-    c->previous = NAN;
+  uint32_t minute = now / 60;
+  uint32_t bucket = now / 1800;
+  if (!c->observed) {
+    for (unsigned i = 0; i < REPORT_HISTORY_BUCKETS; i++) {
+      c->noise_history[i] = NAN;
+    }
     c->stats.noise = NAN;
+    c->minute = minute;
+    c->bucket = bucket;
+    c->smoothed = value;
+  } else if (now == c->sample_s) {
+    return; // A cached or duplicate value is not a new observation.
   }
 
-  bool complete = false;
-  if (window != c->window) {
-    unsigned elapsed = window - c->window;
-    if (elapsed >= capacity) {
-      c->history = 0;
-      c->stats.noise = NAN;
-    } else {
-      for (unsigned i = 1; i < elapsed; i++) {
-        c->differences[c->history++ % capacity] = NAN;
+  bool gap = c->observed && now - c->sample_s > 2;
+  if (minute != c->minute) {
+    // Sparse/incomplete minutes must not be interpreted as quiet periods.
+    if (!gap && c->count >= 45 && c->minutes < 30) {
+      float level = median(c->samples, c->count);
+      float ratio = mad(c->samples, c->count) / noise_scale(field, level);
+      c->minute_noise[c->minutes++] = ratio;
+      c->local_noise[c->local_next] = ratio;
+      c->local_next = (c->local_next + 1) % 5;
+      if (c->local_minutes < 5) {
+        c->local_minutes++;
       }
     }
-
-    complete = elapsed == 1 && c->count >= 5;
-    float current = complete ? median(c->samples, c->count) : NAN;
-    c->differences[c->history++ % capacity] = current - c->previous;
-    c->previous = current;
-    if (complete) {
-      c->stats.current = current;
-    } else {
-      c->stats.current = value;
-      c->confirmations = 0;
-    }
-
-    if (window / REPORT_WINDOWS_PER_MINUTE !=
-        c->window / REPORT_WINDOWS_PER_MINUTE) {
-      c->stats.noise = learned_noise(c, capacity);
-    }
-
     c->count = 0;
-    c->window = window;
+    c->minute = minute;
   }
-
-  if (c->count < 10) {
+  if (bucket != c->bucket) {
+    unsigned elapsed = bucket - c->bucket;
+    if (elapsed >= REPORT_HISTORY_BUCKETS) {
+      for (unsigned i = 0; i < REPORT_HISTORY_BUCKETS; i++) {
+        c->noise_history[i] = NAN;
+      }
+    } else {
+      for (unsigned i = 1; i < elapsed; i++) {
+        c->noise_history[(c->bucket + i) % REPORT_HISTORY_BUCKETS] = NAN;
+      }
+    }
+    c->noise_history[c->bucket % REPORT_HISTORY_BUCKETS] =
+        elapsed == 1 && c->minutes >= 15 ? median(c->minute_noise, c->minutes)
+                                         : NAN;
+    c->noise_history[bucket % REPORT_HISTORY_BUCKETS] = NAN;
+    c->minutes = 0;
+    c->bucket = bucket;
+  }
+  if (gap) {
+    c->count = 0;
+    c->recent_count = 0;
+    c->smoothed = value;
+    c->local_minutes = 0;
+    c->local_next = 0;
+  }
+  // One minute's raw levels estimate local variation without the sqrt(2)
+  // independence assumption of first-difference noise estimators.
+  if (c->count < 60) {
     c->samples[c->count++] = value;
   }
-  return complete;
+  if (!c->observed || minute != c->sample_s / 60) {
+    update_noise(c);
+  }
+  if (!c->recent_count) {
+    c->smoothed = value;
+  }
+  if (c->recent_count < 3) {
+    c->recent[c->recent_count++] = value;
+  } else {
+    // Keep an explicit three-sample FIFO after initial fill.
+    c->recent[0] = c->recent[1];
+    c->recent[1] = c->recent[2];
+    c->recent[2] = value;
+  }
+  if (c->recent_count == 3) {
+    float recent[3] = {c->recent[0], c->recent[1], c->recent[2]};
+    c->stats.current = median(recent, 3);
+    c->smoothed += 0.2f * (c->stats.current - c->smoothed);
+  } else {
+    c->stats.current = value;
+  }
+  c->sample_s = now;
+  c->observed = true;
+}
+
+void reporting_learn(report_learning_t *learning, uint32_t now_s) {
+  uint32_t delta = now_s - learning->last_s;
+  if (learning->started && delta <= 2 &&
+      learning->elapsed_s < REPORT_LEARNING_SECONDS) {
+    learning->elapsed_s += delta;
+    if (learning->elapsed_s > REPORT_LEARNING_SECONDS) {
+      learning->elapsed_s = REPORT_LEARNING_SECONDS;
+    }
+  }
+  learning->last_s = now_s;
+  learning->started = true;
 }
 
 static bool valid_value(sen6x_value_t field, float value) {
@@ -128,8 +210,8 @@ report_mode_t reporting_mode(const report_config_t *config,
   if (!config->adaptive) {
     return REPORT_CYCLIC;
   }
-  return elapsed_s < config->learning_minutes * 60u ? REPORT_ADAPTIVE_LEARNING
-                                                    : REPORT_ADAPTIVE;
+  return elapsed_s < REPORT_LEARNING_SECONDS ? REPORT_ADAPTIVE_LEARNING
+                                             : REPORT_ADAPTIVE;
 }
 
 float reporting_update(report_channel_t *c, sen6x_value_t field,
@@ -137,10 +219,8 @@ float reporting_update(report_channel_t *c, sen6x_value_t field,
                        uint32_t now_s, float value, bool force, bool *send) {
   *send = false;
   if (field < REPORT_FIRST || field >= SEN6X_VALUE_COUNT ||
-      config->learning_minutes < 5 ||
-      config->learning_minutes > REPORT_MAX_MINUTES || config->minimum_s < 5 ||
-      config->minimum_s > config->maximum_s || config->maximum_s < 300 ||
-      config->maximum_s > 3600) {
+      config->interval_s < 5 || config->interval_s > 3600 ||
+      config->maximum_s < 300 || config->maximum_s > 3600) {
     return NAN;
   }
 
@@ -153,32 +233,29 @@ float reporting_update(report_channel_t *c, sen6x_value_t field,
 
   if (!available) {
     c->count = 0;
-    c->previous = NAN;
-    c->confirmations = 0;
+    c->recent_count = 0;
     s->current = s->threshold = NAN;
-    if (!c->history) {
+    if (!c->observed) {
       s->noise = NAN;
     }
     return NAN;
   }
 
-  if (!c->count || !config->adaptive) {
+  if (config->adaptive) {
+    observe(c, field, now_s, value);
+  } else {
     s->current = value;
-    if (!config->adaptive) {
-      s->noise = NAN;
-    }
+    s->noise = NAN;
   }
-
-  bool complete =
-      config->adaptive &&
-      observe(c, config->learning_minutes * REPORT_WINDOWS_PER_MINUTE,
-              now_s / 10, value);
   const sensitivity_t *limit = &sensitivity[field];
   float reference = transition ? value : s->last;
+  if (config->adaptive) {
+    s->noise = c->noise_ratio * noise_scale(field, reference);
+  }
   s->threshold =
       config->adaptive
           ? fmaxf(limit->minimum,
-                  fmaxf(limit->relative * fabsf(reference), 3.5f * s->noise))
+                  fmaxf(limit->relative * fabsf(reference), 4.5f * s->noise))
           : limit->fixed;
 
   if (c->pending) {
@@ -187,36 +264,17 @@ float reporting_update(report_channel_t *c, sen6x_value_t field,
 
   uint32_t age = now_s - s->sent_s;
   if (mode != REPORT_ADAPTIVE) {
-    *send = retry && age >= config->minimum_s;
+    *send = retry && age >= config->interval_s;
     return value;
   }
-  if (age >= config->maximum_s) {
-    *send = retry;
-    return isfinite(c->previous) ? c->previous : value;
-  }
-
-  float delta = s->current - reference;
-  float magnitude = fabsf(delta);
-  bool urgent = magnitude >= 3 * s->threshold;
-  bool single_count = field >= SEN6X_PARTICLES_03_05 && magnitude <= 0.10001f;
-  int required = single_count ? 6 : 3;
-
-  if (complete) {
-    int direction = delta > 0 ? 1 : -1;
-    if (magnitude + 0.00001f < s->threshold) {
-      c->confirmations = 0;
-    } else if (urgent) {
-      c->confirmations = required * direction;
-    } else {
-      c->confirmations =
-          direction *
-          (c->confirmations * direction > 0 ? abs(c->confirmations) + 1 : 1);
-    }
-  }
-
-  *send = retry && abs(c->confirmations) >= required &&
-          (urgent || age >= config->minimum_s);
-  return *send ? s->current : value;
+  // No adaptive minimum interval: anomalies bypass the periodic deadline.
+  bool ready = c->recent_count == 3;
+  float delta = fabsf(s->current - reference);
+  bool urgent = ready && delta >= 3 * s->threshold;
+  bool sustained = ready && delta >= s->threshold &&
+                   fabsf(c->smoothed - reference) >= s->threshold;
+  *send = retry && (age >= config->maximum_s || urgent || sustained);
+  return ready ? s->current : value;
 }
 
 void reporting_failed(report_channel_t *c, uint32_t now_s) {
@@ -233,5 +291,5 @@ void reporting_sent(report_channel_t *c, uint32_t now_s, float value) {
   c->stats.sent_s = now_s;
   c->pending = false;
   c->retry_s = 0;
-  c->confirmations = 0;
+  c->smoothed = value;
 }
