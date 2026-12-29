@@ -8,6 +8,26 @@ static float s_analog;
 static uint8_t s_fault;
 static int16_t s_temperature;
 static unsigned s_reports;
+static uint8_t s_clean;
+
+ezb_zcl_attr_desc_t ezb_zcl_get_attr_desc(uint8_t endpoint, uint16_t cluster,
+                                          uint8_t role, uint16_t attribute,
+                                          uint16_t manufacturer) {
+  assert(endpoint == 1 && cluster == 0xfc00 && role == EZB_ZCL_CLUSTER_SERVER);
+  assert(attribute == 3 && manufacturer == EZB_ZCL_STD_MANUF_CODE);
+  return &s_clean;
+}
+
+ezb_err_t ezb_zcl_attr_desc_get_value(ezb_zcl_attr_desc_t attr, void *value) {
+  *(uint8_t *)value = *(uint8_t *)attr;
+  return EZB_ERR_NONE;
+}
+
+ezb_err_t ezb_zcl_attr_desc_set_value(ezb_zcl_attr_desc_t attr,
+                                      const void *value) {
+  *(uint8_t *)attr = *(const uint8_t *)value;
+  return EZB_ERR_NONE;
+}
 
 ezb_zcl_status_t ezb_zcl_set_attr_value(uint8_t endpoint, uint16_t cluster,
                                         uint8_t role, uint16_t attribute,
@@ -45,6 +65,11 @@ ezb_zcl_report_attr_cmd_req(const ezb_zcl_report_attr_cmd_t *command) {
 }
 
 int main(void) {
+  assert(!zigbee_sensor_take_clean_request());
+  s_clean = 1;
+  assert(zigbee_sensor_take_clean_request());
+  assert(!zigbee_sensor_take_clean_request());
+
   zigbee_measurement_t fields[] = {
       {.type = ZIGBEE_ANALOG, .endpoint = 9, .description = "Voltage"},
       {.type = ZIGBEE_TEMPERATURE},

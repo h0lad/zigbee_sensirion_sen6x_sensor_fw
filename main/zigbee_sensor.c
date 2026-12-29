@@ -112,6 +112,8 @@ static void add_status_cluster(ezb_af_ep_desc_t endpoint) {
   uint8_t sensor_model = UINT8_MAX;
   uint8_t sensor_state = 0;
   uint32_t device_status = UINT32_MAX;
+
+  uint8_t clean = 0;
   uint16_t revision = 1;
   uint8_t access = EZB_ZCL_ATTR_ACCESS_READ | EZB_ZCL_ATTR_ACCESS_REPORTING;
 
@@ -125,6 +127,10 @@ static void add_status_cluster(ezb_af_ep_desc_t endpoint) {
       status, SENSOR_DEVICE_STATUS_ATTRIBUTE, EZB_ZCL_ATTR_TYPE_MAP32, access,
       &device_status));
 
+  check_zigbee(ezb_zcl_custom_cluster_desc_add_attr(
+      status, SENSOR_CLEAN_ATTRIBUTE, EZB_ZCL_ATTR_TYPE_BOOL,
+      EZB_ZCL_ATTR_ACCESS_WRITE_ONLY, &clean));
+
   if (ezb_zcl_cluster_get_attr_desc(status,
                                     EZB_ZCL_ATTR_GLOBAL_CLUSTER_REVISION_ID,
                                     EZB_ZCL_STD_MANUF_CODE) == NULL) {
@@ -135,6 +141,20 @@ static void add_status_cluster(ezb_af_ep_desc_t endpoint) {
 
   router_diagnostics_add_attributes(status);
   add_cluster(endpoint, status);
+}
+
+bool zigbee_sensor_take_clean_request(void) {
+  ezb_zcl_attr_desc_t attr = ezb_zcl_get_attr_desc(
+      SENSOR_ENDPOINT, SENSOR_STATUS_CLUSTER, EZB_ZCL_CLUSTER_SERVER,
+      SENSOR_CLEAN_ATTRIBUTE, EZB_ZCL_STD_MANUF_CODE);
+  uint8_t requested = 0;
+  if (!attr || ezb_zcl_attr_desc_get_value(attr, &requested) != EZB_ERR_NONE ||
+      requested != 1) {
+    return false;
+  }
+
+  uint8_t clear = 0;
+  return ezb_zcl_attr_desc_set_value(attr, &clear) == EZB_ERR_NONE;
 }
 
 static void create_analog_endpoint(ezb_af_device_desc_t device,

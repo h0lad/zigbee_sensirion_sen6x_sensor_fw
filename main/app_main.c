@@ -103,6 +103,11 @@ static void sensor_task(void *arg) {
 
     esp_err_t err = sensor ? ESP_OK : sen6x_create(&config, &sensor);
     if (err == ESP_OK) {
+      if (zigbee_router_take_clean_request() &&
+          reading->state == SEN6X_STATE_READY) {
+        monitor.clean_requested = true;
+      }
+
       err = sen6x_monitor_poll(&monitor, sensor, now);
     } else {
       monitor.reading.state = SEN6X_STATE_ERROR;

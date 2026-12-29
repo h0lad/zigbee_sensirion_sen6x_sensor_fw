@@ -6,7 +6,8 @@ import * as reporting from 'zigbee-herdsman-converters/lib/reporting';
 const e = exposes.presets;
 const access = exposes.access;
 
-const sensorStates = [ 'absent', 'starting', 'ready', 'unsupported', 'error' ];
+const sensorStates =
+    [ 'absent', 'starting', 'ready', 'unsupported', 'error', 'cleaning' ];
 
 const sensorCluster = {
   name : 'sen6xSensor',
@@ -16,6 +17,7 @@ const sensorCluster = {
     sensorState : {name : 'sensorState', ID : 1, type : Zcl.DataType.ENUM8},
     deviceStatus :
         {name : 'deviceStatus', ID : 2, type : Zcl.DataType.BITMAP32},
+    manualClean : {name : 'manualClean', ID : 3, type : Zcl.DataType.BOOLEAN},
     routerStatistics :
         {name : 'routerStatistics', ID : 0x10, type : Zcl.DataType.OCTET_STR},
   },
@@ -326,7 +328,8 @@ function decodeStatus(
   const unavailable =
       sensorState !== undefined && result.sensor_status !== 'ready';
   if (deviceStatus === undefined &&
-      [ 'absent', 'unsupported', 'starting' ].includes(result.sensor_status)) {
+      [ 'absent', 'unsupported', 'starting', 'cleaning' ].includes(
+          result.sensor_status)) {
     result.fan_speed_warning = null;
     result.sensor_errors = null;
   }
@@ -357,6 +360,7 @@ function createDefinition(variant) {
                                                 variant[field.requires]);
   const properties = new Map(fields.map((field) => [field.property, field]));
   const sensors = fields.map(measurementExpose);
+  const controls = [];
 
   const clusters = new Set(fields.map((field) => field.cluster));
   const fromZigbee = [...clusters ].map(
@@ -381,6 +385,23 @@ function createDefinition(variant) {
       cluster : 'sen6xSensor',
       type : [ 'attributeReport', 'readResponse' ],
       convert : (model, message) => decodeStatus(message.data),
+    });
+
+    sensors.push(
+        e.enum('manual_clean', access.SET, [ 'START' ])
+            .withCategory('config')
+            .withDescription(
+                'Start a 10-second fan cleaning cycle while the sensor is ready'));
+    controls.push({
+      key : [ 'manual_clean' ],
+      convertSet : async (entity, key, value, meta) => {
+        if (value !== 'START' || meta.state.sensor_status !== 'ready') {
+          throw new Error('Fan cleaning requires START and a ready sensor');
+        }
+
+        await meta.device.getEndpoint(1).write('sen6xSensor',
+                                               {manualClean : 1});
+      },
     });
 
     sensors.push(e.text('sensor_model', access.STATE_GET)
@@ -449,15 +470,18 @@ function createDefinition(variant) {
                  ? [ m.deviceAddCustomCluster('sen6xSensor', sensorCluster) ]
                  : [],
     fromZigbee,
-    toZigbee : [ {
-      key : [...properties.keys() ],
-      convertGet : async (entity, key, meta) => {
-        const sensor = properties.get(key);
-        await meta.device.getEndpoint(sensor.endpoint).read(sensor.cluster, [
-          sensor.attribute
-        ]);
+    toZigbee : [
+      {
+        key : [...properties.keys() ],
+        convertGet : async (entity, key, meta) => {
+          const sensor = properties.get(key);
+          await meta.device.getEndpoint(sensor.endpoint).read(sensor.cluster, [
+            sensor.attribute
+          ]);
+        },
       },
-    } ],
+      ...controls
+    ],
     exposes : sensors,
     configure : async (device, coordinatorEndpoint) => {
       const endpoint = device.getEndpoint(1);

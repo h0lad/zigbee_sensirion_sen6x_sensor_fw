@@ -292,6 +292,17 @@ static bool controls_ready(void) {
          (xEventGroupGetBits(s_events) & ROUTER_FRAMEWORK_READY) != 0;
 }
 
+bool zigbee_router_take_clean_request(void) {
+  if (!controls_ready() || !esp_zigbee_lock_acquire(pdMS_TO_TICKS(100))) {
+    return false;
+  }
+
+  bool requested = zigbee_sensor_take_clean_request();
+
+  esp_zigbee_lock_release();
+  return requested;
+}
+
 void zigbee_router_pair(void) {
   if (!controls_ready() || !esp_zigbee_lock_acquire(portMAX_DELAY)) {
     return;

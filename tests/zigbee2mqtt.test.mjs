@@ -47,7 +47,8 @@ test('all sensor variants expose their available measurements', () => {
     SEN6x : [
       'temperature', 'humidity', 'co2', 'voc_index', 'nox_index',
       'formaldehyde', 'particles_03_05', 'particles_05_1', 'particles_1_25',
-      'particles_25_4', 'particles_4_10', 'sensor_model', 'sensor_status'
+      'particles_25_4', 'particles_4_10', 'manual_clean', 'sensor_model',
+      'sensor_status'
     ],
   };
 
@@ -186,7 +187,7 @@ test(
           await definition.toZigbee[0].convertGet(null, property, {device});
         }
 
-        assert.equal(reads.length, universal ? definition.exposes.length + 12
+        assert.equal(reads.length, universal ? definition.exposes.length + 11
                                              : definition.exposes.length * 2);
       }
     });
@@ -197,7 +198,7 @@ test(
       const definition =
           definitions.find((entry) => entry.model === 'SEN6x-Router');
       const measurementProperties =
-          definition.exposes.filter((entry) => entry.category !== 'diagnostic')
+          definition.exposes.filter((entry) => !entry.category)
               .map((entry) => entry.property)
               .filter((property) => !property.startsWith('sensor_'));
       const models = [ 'SEN62', 'SEN63C', 'SEN65', 'SEN66', 'SEN68', 'SEN69C' ];
@@ -214,11 +215,11 @@ test(
       assert.deepEqual(receive(definition, 'sen6xSensor', {sensorState : 2}),
                        {sensor_status : 'ready'});
 
-      for (const state of [0, 1, 3, 4, 99]) {
+      for (const state of [0, 1, 3, 4, 5, 99]) {
         const result =
             receive(definition, 'sen6xSensor', {sensorState : state});
         assert.equal(result.sensor_status, [
-          'absent', 'starting', 'ready', 'unsupported', 'error'
+          'absent', 'starting', 'ready', 'unsupported', 'error', 'cleaning'
         ][state] ?? 'error');
 
         for (const property of measurementProperties) {
@@ -246,6 +247,30 @@ test(
                        {sensor_model : 'SEN68', co2 : null});
       assert.equal(report({sensorState : 0}).sensor_model, null);
       assert.equal(report({sensorState : 3}).sensor_model, null);
+    });
+
+test(
+    'fan cleaning writes a single trigger only for a ready sensor',
+    async () => {
+      const definition =
+          definitions.find((entry) => entry.model === 'SEN6x-Router');
+      const control = definition.toZigbee.find(
+          (entry) => entry.key.includes('manual_clean'));
+      const writes = [];
+      const device = {
+        getEndpoint : (id) =>
+            ({write : async (...args) => writes.push([ id, ...args ])})
+      };
+      const clean = (status, value) =>
+          control.convertSet(null, 'manual_clean', value,
+                             {device, state : {sensor_status : status}});
+      await assert.rejects(clean('cleaning', 'START'));
+      await assert.rejects(clean('ready', 'STOP'));
+      await clean('ready', 'START');
+      assert.deepEqual(writes, [ [ 1, 'sen6xSensor', {manualClean : 1} ] ]);
+      assert.equal(
+          receive(definition, 'sen6xSensor', {sensorState : 5}).particles_03_05,
+          null);
     });
 
 test(
