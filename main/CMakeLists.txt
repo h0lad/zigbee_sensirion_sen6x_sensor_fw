@@ -3,6 +3,10 @@ idf_component_register(SRCS "reporting.c" "serial_console.c" "serial_protocol.c"
                        PRIV_REQUIRES sen6x esp-zigbee-lib esp_driver_gpio esp_timer esp_system esp_hw_support nvs_flash app_update)
 
 idf_build_get_property(firmware_version PROJECT_VER)
+# Zigbee OTA requires a numeric file version even for development builds.
+if(firmware_version STREQUAL "nonvers.nonvers.nonvers")
+    set(firmware_version "0.0.0")
+endif()
 if(NOT firmware_version MATCHES "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$")
     message(FATAL_ERROR "Firmware version must be major.minor.patch")
 endif()
