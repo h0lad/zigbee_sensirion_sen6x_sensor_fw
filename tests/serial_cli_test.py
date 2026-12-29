@@ -5,10 +5,56 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, call, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "tools/sen6x_cli.py"
 FIXTURE = ROOT / "build-tests/serial_protocol_test"
+
+
+@unittest.skipUnless(importlib.util.find_spec("serial"), "requires pyserial")
+class SerialStartupTest(unittest.TestCase):
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("sen6x_cli", CLI)
+        self.cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.cli)
+
+    def test_control_line_order(self):
+        events = []
+
+        class Port:
+            def __setattr__(self, name, value):
+                events.append((name, value))
+
+            def open(self):
+                events.append("open")
+
+        with patch.object(self.cli.serial, "Serial", return_value=Port()):
+            self.cli.open_without_reset("device", 1)
+
+        self.assertEqual(
+            events, [("port", "device"), "open", ("rts", False), ("dtr", False)]
+        )
+
+    def test_wait_for_particle_warmup(self):
+        client = Mock()
+        client.request.side_effect = [
+            {
+                "poll": poll,
+                "result": 0,
+                "sensor_status": "ready",
+                "particle_status": status,
+            }
+            for poll, status in enumerate(
+                ["unavailable", "unavailable", "partial", "complete"]
+            )
+        ]
+
+        with patch.object(self.cli.time, "sleep"):
+            reading = self.cli.wait_for_sample(client, 15)
+
+        self.assertEqual(reading["poll"], 3)
+        self.assertEqual(client.request.call_args_list, [call("read")] * 4)
 
 
 @unittest.skipUnless(

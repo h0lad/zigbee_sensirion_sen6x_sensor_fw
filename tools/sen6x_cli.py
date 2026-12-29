@@ -1,4 +1,5 @@
 import argparse
+import errno
 import json
 import math
 import secrets
@@ -32,10 +33,17 @@ def select_port(port):
 
 def open_without_reset(port, timeout):
     link = serial.Serial(baudrate=115200, timeout=0.1, write_timeout=timeout)
-    link.dtr = False
-    link.rts = False
     link.port = select_port(port)
     link.open()
+
+    try:
+        link.rts = False
+        link.dtr = False
+    except OSError as exc:
+        if exc.errno != errno.ENOTTY:
+            link.close()
+            raise
+
     return link
 
 
@@ -114,13 +122,17 @@ def wait_for_sample(client, wait):
         else:
             if first_poll is None:
                 first_poll = reading["poll"]
-            if (
+            fresh = (
                 reading["poll"] != first_poll
                 and reading["sensor_status"] == "ready"
                 and reading["result"] == 0
-            ):
+            )
+            warming_up = reading["particle_status"] in ("unavailable", "partial")
+            expired = time.monotonic() >= deadline
+            if fresh and (not warming_up or expired):
                 return reading
-            if time.monotonic() >= deadline:
+
+            if expired:
                 raise CommandError(
                     f"No fresh sample: {reading['sensor_status']} (result {reading['result']})"
                 )
