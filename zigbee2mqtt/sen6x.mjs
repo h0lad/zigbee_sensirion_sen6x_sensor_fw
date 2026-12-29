@@ -26,14 +26,8 @@ const sensorCluster = {
     sensorState : {name : 'sensorState', ID : 1, type : Zcl.DataType.ENUM8},
     deviceStatus :
         {name : 'deviceStatus', ID : 2, type : Zcl.DataType.BITMAP32},
+    manualClean : writable('manualClean', 3, Zcl.DataType.BOOLEAN),
     cleanInterval : writable('cleanInterval', 4, Zcl.DataType.UINT8),
-    manualClean : {
-      name : 'manualClean',
-      ID : 3,
-      type : Zcl.DataType.BOOLEAN,
-      write : true,
-      read : false
-    },
     sensorIdentity :
         {name : 'sensorIdentity', ID : 5, type : Zcl.DataType.OCTET_STR},
     particleStatus :

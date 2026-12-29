@@ -131,9 +131,10 @@ static void add_status_cluster(ezb_af_ep_desc_t endpoint, uint16_t interval_s) {
       status, SENSOR_DEVICE_STATUS_ATTRIBUTE, EZB_ZCL_ATTR_TYPE_MAP32, access,
       &device_status));
 
+  // The sensor task reads and clears this trigger under the Zigbee lock.
   check_zigbee(ezb_zcl_custom_cluster_desc_add_attr(
       status, SENSOR_CLEAN_ATTRIBUTE, EZB_ZCL_ATTR_TYPE_BOOL,
-      EZB_ZCL_ATTR_ACCESS_WRITE_ONLY, &clean));
+      EZB_ZCL_ATTR_ACCESS_READ_WRITE, &clean));
   check_zigbee(ezb_zcl_custom_cluster_desc_add_attr(
       status, SENSOR_CLEAN_INTERVAL_ATTRIBUTE, EZB_ZCL_ATTR_TYPE_UINT8,
       EZB_ZCL_ATTR_ACCESS_READ_WRITE | EZB_ZCL_ATTR_ACCESS_PERSISTENT,
@@ -276,15 +277,13 @@ bool zigbee_sensor_poll_cleaning(uint8_t *interval_days) {
     *interval_days = days;
   }
 
-  ezb_zcl_attr_desc_t attr = sensor_attribute(SENSOR_CLEAN_ATTRIBUTE);
-  uint8_t requested = 0;
-  if (!attr || ezb_zcl_attr_desc_get_value(attr, &requested) != EZB_ERR_NONE ||
-      requested != 1) {
+  uint8_t requested;
+  if (!read_setting(SENSOR_CLEAN_ATTRIBUTE, &requested) || requested != 1) {
     return false;
   }
 
   uint8_t clear = 0;
-  return ezb_zcl_attr_desc_set_value(attr, &clear) == EZB_ERR_NONE;
+  return write_setting(SENSOR_CLEAN_ATTRIBUTE, &clear);
 }
 
 static void create_analog_endpoint(ezb_af_device_desc_t device,

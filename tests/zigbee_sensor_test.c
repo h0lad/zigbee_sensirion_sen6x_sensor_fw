@@ -60,12 +60,6 @@ ezb_err_t ezb_zcl_attr_desc_get_value(ezb_zcl_attr_desc_t attr, void *value) {
   return EZB_ERR_NONE;
 }
 
-ezb_err_t ezb_zcl_attr_desc_set_value(ezb_zcl_attr_desc_t attr,
-                                      const void *value) {
-  *(uint8_t *)attr = *(const uint8_t *)value;
-  return EZB_ERR_NONE;
-}
-
 ezb_zcl_status_t ezb_zcl_set_attr_value(uint8_t endpoint, uint16_t cluster,
                                         uint8_t role, uint16_t attribute,
                                         uint16_t manufacturer, void *value,
@@ -226,6 +220,12 @@ int main(void) {
   assert(!zigbee_sensor_poll_cleaning(&days) && days == 7);
 
   assert(zigbee_sensor_request_clean());
+  s_read_error = true;
+  assert(!zigbee_sensor_poll_cleaning(&days) && s_clean == 1);
+  s_read_error = false;
+  s_reject = SENSOR_CLEAN_ATTRIBUTE;
+  assert(!zigbee_sensor_poll_cleaning(&days) && s_clean == 1);
+  s_reject = -1;
   assert(zigbee_sensor_poll_cleaning(&days));
   assert(!zigbee_sensor_poll_cleaning(&days));
 
