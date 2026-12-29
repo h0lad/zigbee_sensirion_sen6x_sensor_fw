@@ -22,6 +22,7 @@ static bool s_bad_measurement;
 static bool s_bad_counts;
 static bool s_bad_status;
 static bool s_bad_serial;
+static unsigned s_product_nacks;
 static const char *s_serial = "A12345";
 static uint16_t s_counts[] = {301, 345, 353, 353, 354};
 
@@ -112,6 +113,10 @@ esp_err_t i2c_master_receive(i2c_master_dev_handle_t device, uint8_t *data,
   uint8_t response[32] = {0};
   if (s_command == 0xd014) {
     assert(size == 48);
+    if (s_product_nacks) {
+      s_product_nacks--;
+      return ESP_ERR_INVALID_RESPONSE;
+    }
 
     memcpy(response, s_product, strlen(s_product));
   } else if (s_command == 0xd033) {
@@ -205,6 +210,11 @@ static void test_sensor_changes(sen6x_handle_t sensor) {
   assert(monitor.reading.device_status == 0x00200810);
   assert(strcmp(monitor.reading.identity.serial, "A12345") == 0);
   assert(monitor.reading.identity.firmware == 0x0211);
+
+  s_product_nacks = 1;
+  assert(sen6x_monitor_poll(&monitor, sensor, 4500000) == ESP_OK);
+  assert(!s_product_nacks && s_starts == starts + 1);
+  assert(monitor.reading.state == SEN6X_STATE_READY);
 
   s_bad_status = true;
   assert(sen6x_monitor_poll(&monitor, sensor, 5000000) == ESP_OK);
@@ -308,6 +318,12 @@ static void test_sensor_changes(sen6x_handle_t sensor) {
   assert(sen6x_monitor_poll(&monitor, sensor, 64000000) == ESP_ERR_TIMEOUT);
   assert_unavailable(&monitor, SEN6X_STATE_ERROR);
   s_empty_sample = false;
+
+  s_product_nacks = 2;
+  assert(sen6x_monitor_poll(&monitor, sensor, 65000000) ==
+         ESP_ERR_INVALID_RESPONSE);
+  assert_unavailable(&monitor, SEN6X_STATE_ERROR);
+  assert(!s_product_nacks);
 
   s_ready = 2;
   assert(sen6x_monitor_poll(&monitor, sensor, 66000000) ==

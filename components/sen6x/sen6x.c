@@ -143,7 +143,8 @@ esp_err_t sen6x_detect(sen6x_handle_t handle, sen6x_model_t *model) {
   uint16_t words[16];
   char name[32];
   err = read_words(handle, SEN6X_COMMAND_PRODUCT_NAME, words, 16);
-  if (err == ESP_ERR_INVALID_CRC) {
+  if (err == ESP_ERR_INVALID_RESPONSE || err == ESP_ERR_INVALID_CRC) {
+    vTaskDelay(pdMS_TO_TICKS(50));
     err = read_words(handle, SEN6X_COMMAND_PRODUCT_NAME, words, 16);
   }
 
