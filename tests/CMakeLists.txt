@@ -39,7 +39,7 @@ set(zigbee_build_id "${firmware_id}")
 set(firmware_file_version 16973824)
 configure_file(../main/firmware_version.h.in firmware_version.h @ONLY)
 add_executable(zigbee_ota_test zigbee_ota_test.c ../main/zigbee_ota.c ../main/ota_image.c)
-add_executable(zigbee_sensor_test zigbee_sensor_test.c ../main/zigbee_sensor.c)
+add_executable(zigbee_sensor_test zigbee_sensor_test.c ../main/zigbee_sensor.c ../main/reporting.c)
 foreach(target zigbee_ota_test zigbee_sensor_test)
     target_include_directories(${target} PRIVATE ota_fakes fakes ../main
                                ../esp-zigbee-sdk/components/esp-zigbee-lib/include "${CMAKE_CURRENT_BINARY_DIR}")

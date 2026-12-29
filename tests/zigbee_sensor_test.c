@@ -14,27 +14,43 @@ static uint16_t s_seconds;
 static uint8_t s_adaptive;
 static uint16_t s_maximum, s_learning;
 static bool s_fail;
+static bool s_read_error;
+static int s_missing = -1;
+static int s_reject = -1;
+static uint16_t s_humidity;
+static float s_co2;
+static float s_reported;
 
 ezb_zcl_attr_desc_t ezb_zcl_get_attr_desc(uint8_t endpoint, uint16_t cluster,
                                           uint8_t role, uint16_t attribute,
                                           uint16_t manufacturer) {
   assert(endpoint == 1 && cluster == 0xfc00 && role == EZB_ZCL_CLUSTER_SERVER);
-  if (attribute == 8)
-    return &s_adaptive;
-  if (attribute == 9)
-    return &s_maximum;
-  if (attribute == 10)
-    return &s_learning;
-  if (attribute == 7) {
-    return &s_seconds;
+  assert(manufacturer == EZB_ZCL_STD_MANUF_CODE);
+  if (attribute == s_missing) {
+    return NULL;
   }
-
-  assert((attribute == 3 || attribute == 4) &&
-         manufacturer == EZB_ZCL_STD_MANUF_CODE);
-  return attribute == 3 ? &s_clean : &s_interval;
+  switch (attribute) {
+  case 3:
+    return &s_clean;
+  case 4:
+    return &s_interval;
+  case 7:
+    return &s_seconds;
+  case 8:
+    return &s_adaptive;
+  case 9:
+    return &s_maximum;
+  case 10:
+    return &s_learning;
+  default:
+    return NULL;
+  }
 }
 
 ezb_err_t ezb_zcl_attr_desc_get_value(ezb_zcl_attr_desc_t attr, void *value) {
+  if (s_read_error) {
+    return 1;
+  }
   if (attr == &s_seconds || attr == &s_maximum || attr == &s_learning) {
     *(uint16_t *)value = *(uint16_t *)attr;
     return EZB_ERR_NONE;
@@ -56,6 +72,9 @@ ezb_zcl_status_t ezb_zcl_set_attr_value(uint8_t endpoint, uint16_t cluster,
                                         bool check_access) {
   assert(role == EZB_ZCL_CLUSTER_SERVER &&
          manufacturer == EZB_ZCL_STD_MANUF_CODE);
+  if (attribute == s_reject) {
+    return 1;
+  }
   if (check_access) {
     assert(endpoint == 1 && cluster == 0xfc00);
     if (attribute == 7 || attribute == 9 || attribute == 10) {
@@ -84,6 +103,10 @@ ezb_zcl_status_t ezb_zcl_set_attr_value(uint8_t endpoint, uint16_t cluster,
     const uint8_t *data = value;
     assert(data[0] == 34 && data[1] == 2 && data[2] == 17);
     assert(data[3] == 'A' && data[4] == '9' && data[5] == 0 && data[34] == 0);
+  } else if (cluster == 0x0405) {
+    s_humidity = *(uint16_t *)value;
+  } else if (cluster == 0x040d) {
+    s_co2 = *(float *)value;
   } else if (cluster == 0x0402) {
     assert(endpoint == 1 && attribute == 0);
     s_temperature = *(int16_t *)value;
@@ -100,8 +123,77 @@ ezb_zcl_status_t ezb_zcl_set_attr_value(uint8_t endpoint, uint16_t cluster,
 ezb_err_t
 ezb_zcl_report_attr_cmd_req(const ezb_zcl_report_attr_cmd_t *command) {
   assert(command->cmd_ctrl.src_ep == 1 || command->cmd_ctrl.src_ep == 9);
+  s_reported = s_analog;
   s_reports++;
   return s_fail ? 1 : EZB_ERR_NONE;
+}
+
+static void test_configuration_failures(void) {
+  report_config_t current = {true, 30, 3600, 60};
+  for (int id = 7; id <= 10; id++) {
+    s_missing = id;
+    assert(!zigbee_sensor_reporting(&current));
+    assert(current.minimum_s == 30 && current.maximum_s == 3600 &&
+           current.learning_minutes == 60 && current.adaptive);
+  }
+  s_missing = -1;
+  s_read_error = true;
+  assert(!zigbee_sensor_reporting(&current));
+  s_read_error = false;
+
+  s_reject = 9;
+  assert(!zigbee_sensor_set_reporting(9, 3600));
+  s_reject = -1;
+  assert(zigbee_sensor_reporting(&current) && current.maximum_s == 1800);
+
+  s_seconds = 3600;
+  assert(!zigbee_sensor_reporting(&current));
+  s_seconds = 120;
+  s_adaptive = 255;
+  assert(!zigbee_sensor_reporting(&current));
+  s_adaptive = 1;
+}
+
+static void test_delivery_failures(void) {
+  const zigbee_measurement_t pm = {.type = ZIGBEE_ANALOG, .endpoint = 9};
+  report_channel_t c = {0};
+  unsigned initial = s_reports;
+  zigbee_sensor_deliver(&pm, &c, 0, 13, 12, false);
+  assert(!c.stats.sent && s_reports == initial && s_analog == 13);
+
+  zigbee_sensor_deliver(&pm, &c, 1, 13, 12, true);
+  assert(c.stats.sent && c.stats.last == 12 && s_reported == 12 &&
+         s_analog == 13);
+
+  s_reject = 0x006f;
+  zigbee_sensor_deliver(&pm, &c, 2, 35, 34, true);
+  s_reject = 0x0055;
+  zigbee_sensor_deliver(&pm, &c, 3, 36, 35, true);
+  assert(s_reports == initial + 1 && c.stats.last == 12 && c.stats.sent_s == 1);
+
+  s_reject = -1;
+  s_fail = true;
+  zigbee_sensor_deliver(&pm, &c, 5, 38, 37, true);
+  assert(c.stats.last == 12 && c.retry_s == 4 && s_analog == 38);
+
+  s_fail = false;
+  zigbee_sensor_deliver(&pm, &c, 9, 40, 39, true);
+  assert(c.stats.last == 39 && !c.retry_s && s_analog == 40 &&
+         s_reported == 39);
+  zigbee_sensor_deliver(&pm, &c, 10, -10, NAN, true);
+  assert(isnan(s_analog) && isnan(s_reported) && s_fault);
+}
+
+static void test_wire_units(void) {
+  const zigbee_measurement_t humidity = {.type = ZIGBEE_HUMIDITY};
+  const zigbee_measurement_t co2 = {.type = ZIGBEE_CO2};
+  assert(zigbee_sensor_measurement(&humidity, 100, true) &&
+         s_humidity == 10000);
+  assert(zigbee_sensor_measurement(&humidity, NAN, true) &&
+         s_humidity == UINT16_MAX);
+  assert(zigbee_sensor_measurement(&co2, 40000, true) &&
+         fabsf(s_co2 - 0.04f) < 1e-6f);
+  assert(zigbee_sensor_measurement(&co2, NAN, true) && isnan(s_co2));
 }
 
 int main(void) {
@@ -163,5 +255,10 @@ int main(void) {
   assert(s_analog == 4 && s_reports == 5);
   s_fail = true;
   assert(!zigbee_sensor_measurement(&fields[1], 20, true));
+  s_fail = false;
+
+  test_configuration_failures();
+  test_delivery_failures();
+  test_wire_units();
   return 0;
 }

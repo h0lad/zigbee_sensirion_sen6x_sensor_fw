@@ -419,11 +419,33 @@ bool zigbee_sensor_measurement(const zigbee_measurement_t *field, float value,
   case ZIGBEE_ANALOG: {
     uint8_t status =
         isfinite(value) ? 0 : EZB_ZCL_ANALOG_INPUT_STATUS_FLAGS_FAULT;
-    publish(field->endpoint, EZB_ZCL_CLUSTER_ID_ANALOG_INPUT,
-            EZB_ZCL_ATTR_ANALOG_INPUT_STATUS_FLAGS_ID, &status, false);
+    if (!publish(field->endpoint, EZB_ZCL_CLUSTER_ID_ANALOG_INPUT,
+                 EZB_ZCL_ATTR_ANALOG_INPUT_STATUS_FLAGS_ID, &status, false)) {
+      return false;
+    }
     return publish(field->endpoint, EZB_ZCL_CLUSTER_ID_ANALOG_INPUT,
                    EZB_ZCL_ATTR_ANALOG_INPUT_PRESENT_VALUE_ID, &value, report);
   }
   }
   return false;
+}
+
+void zigbee_sensor_deliver(const zigbee_measurement_t *field,
+                           report_channel_t *channel, uint32_t now_s, float raw,
+                           float output, bool report) {
+  float live = isfinite(output) ? raw : NAN;
+  if (!report) {
+    zigbee_sensor_measurement(field, live, false);
+    return;
+  }
+
+  if (zigbee_sensor_measurement(field, output, true)) {
+    reporting_sent(channel, now_s, output);
+  } else {
+    reporting_failed(channel, now_s);
+  }
+
+  if (isfinite(output) && output != live) {
+    zigbee_sensor_measurement(field, live, false);
+  }
 }

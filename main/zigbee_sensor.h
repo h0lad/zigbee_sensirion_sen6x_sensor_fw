@@ -39,6 +39,9 @@ void zigbee_sensor_identity(const char serial[32], uint16_t firmware,
                             bool report);
 void zigbee_sensor_status(uint8_t model, uint8_t state, uint32_t device_status,
                           uint8_t particle_status, bool report);
+void zigbee_sensor_deliver(const zigbee_measurement_t *field,
+                           report_channel_t *channel, uint32_t now_s, float raw,
+                           float output, bool report);
 bool zigbee_sensor_measurement(const zigbee_measurement_t *field, float value,
                                bool report);
 

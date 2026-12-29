@@ -1,4 +1,3 @@
-#include <math.h>
 #include <string.h>
 
 #include "esp_random.h"
@@ -525,18 +524,8 @@ void zigbee_router_publish(const sen6x_reading_t *reading, bool fresh) {
   if (update) {
     for (unsigned i = 0; i < REPORT_COUNT; i++) {
       const zigbee_measurement_t *field = &s_profile->measurements[i];
-      bool report = online && send[i];
-      bool success = zigbee_sensor_measurement(field, output[i], report);
-      if (report) {
-        if (success) {
-          reporting_sent(&s_channels[i], now, output[i]);
-        } else {
-          reporting_failed(&s_channels[i], now);
-        }
-      }
-      if (isfinite(output[i]) && output[i] != values[i]) {
-        zigbee_sensor_measurement(field, values[i], false);
-      }
+      zigbee_sensor_deliver(field, &s_channels[i], now, values[i], output[i],
+                            online && send[i]);
     }
   }
 
