@@ -13,6 +13,10 @@ const particleStates = [
   'status_unknown'
 ];
 
+function writable(name, ID, type) {
+  return {name, ID, type, write : true};
+}
+
 const sensorCluster = {
   name : 'sen6xSensor',
   ID : 0xfc00,
@@ -21,20 +25,22 @@ const sensorCluster = {
     sensorState : {name : 'sensorState', ID : 1, type : Zcl.DataType.ENUM8},
     deviceStatus :
         {name : 'deviceStatus', ID : 2, type : Zcl.DataType.BITMAP32},
-    cleanInterval : {name : 'cleanInterval', ID : 4, type : Zcl.DataType.UINT8},
-    manualClean : {name : 'manualClean', ID : 3, type : Zcl.DataType.BOOLEAN},
+    cleanInterval : writable('cleanInterval', 4, Zcl.DataType.UINT8),
+    manualClean : {
+      name : 'manualClean',
+      ID : 3,
+      type : Zcl.DataType.BOOLEAN,
+      write : true,
+      read : false
+    },
     sensorIdentity :
         {name : 'sensorIdentity', ID : 5, type : Zcl.DataType.OCTET_STR},
     particleStatus :
         {name : 'particleStatus', ID : 6, type : Zcl.DataType.ENUM8},
-    reportInterval :
-        {name : 'reportInterval', ID : 7, type : Zcl.DataType.UINT16},
-    adaptiveReporting :
-        {name : 'adaptiveReporting', ID : 8, type : Zcl.DataType.BOOLEAN},
-    reportMaxInterval :
-        {name : 'reportMaxInterval', ID : 9, type : Zcl.DataType.UINT16},
-    reportLearningPeriod :
-        {name : 'reportLearningPeriod', ID : 10, type : Zcl.DataType.UINT16},
+    reportInterval : writable('reportInterval', 7, Zcl.DataType.UINT16),
+    adaptiveReporting : writable('adaptiveReporting', 8, Zcl.DataType.BOOLEAN),
+    reportMaxInterval : writable('reportMaxInterval', 9, Zcl.DataType.UINT16),
+    reportLearningPeriod : writable('reportLearningPeriod', 10, Zcl.DataType.UINT16),
     routerStatistics :
         {name : 'routerStatistics', ID : 0x10, type : Zcl.DataType.OCTET_STR},
   },

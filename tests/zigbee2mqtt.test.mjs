@@ -155,6 +155,20 @@ test(
         };
 
         await definition.configure(device, coordinator);
+        if (definition.model === 'SEN6x-Router') {
+          const {attributes} =
+              Zcl.Utils.getCluster('sen6xSensor', undefined, customClusters);
+          for (const [name, value] of Object.entries({
+                 manualClean : 1, cleanInterval : 7, reportInterval : 30,
+                 adaptiveReporting : 1, reportMaxInterval : 3600,
+                 reportLearningPeriod : 60
+               })) {
+            assert.equal(Zcl.Utils.processAttributeWrite(attributes[name], value),
+                         value);
+          }
+          assert.throws(() => Zcl.Utils.processAttributeWrite(
+                            attributes.sensorState, 1), /not writable/);
+        }
         assert.equal(saved, true);
         assert.ok(
             bindings.every(({id, cluster}) => cluster !== 'pm25Measurement' &&
