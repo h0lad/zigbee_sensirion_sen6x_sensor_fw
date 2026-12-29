@@ -20,6 +20,8 @@
 
 #define ZIGBEE_ALL_CHANNELS 0x07fff800UL
 #define ZIGBEE_TX_POWER_DBM 20
+// On the XIAO C6, -62 dBm beacons measured LQI 32, below the SDK default of 75.
+#define ZIGBEE_MIN_JOIN_LQI 20
 
 static const char *TAG = "zigbee_router";
 
@@ -241,6 +243,7 @@ static void zigbee_task(void *arg) {
 
   check_zigbee(ezb_bdb_set_primary_channel_set(ZIGBEE_ALL_CHANNELS));
   check_zigbee(ezb_bdb_set_secondary_channel_set(0));
+  ezb_nwk_set_min_join_lqi(ZIGBEE_MIN_JOIN_LQI);
   ezb_aps_secur_enable_distributed_security(false);
 
   check_zigbee(ezb_app_signal_add_handler(signal_handler));
