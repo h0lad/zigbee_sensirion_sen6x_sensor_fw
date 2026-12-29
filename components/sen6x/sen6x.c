@@ -18,6 +18,7 @@ typedef enum {
   SEN6X_COMMAND_STOP = 0x0104,
   SEN6X_COMMAND_DATA_READY = 0x0202,
   SEN6X_COMMAND_NUMBER_CONCENTRATION = 0x0316,
+  SEN6X_COMMAND_READ_STATUS_WITHOUT_CLEAR = 0xd206,
   SEN6X_COMMAND_PRODUCT_NAME = 0xd014,
 } sen6x_command_t;
 
@@ -171,6 +172,21 @@ esp_err_t sen6x_start(sen6x_handle_t handle) {
   ESP_RETURN_ON_ERROR(send_command(handle, SEN6X_COMMAND_STOP, 1400), TAG,
                       "Stop failed");
   return send_command(handle, SEN6X_COMMAND_START, 50);
+}
+
+esp_err_t sen6x_read_status(sen6x_handle_t handle, uint32_t *status) {
+  ESP_RETURN_ON_FALSE(handle && status, ESP_ERR_INVALID_ARG, TAG,
+                      "Missing sensor or status");
+  ESP_RETURN_ON_FALSE(sen6x_model_info(handle->model), ESP_ERR_INVALID_STATE,
+                      TAG, "Sensor not identified");
+
+  uint16_t words[2];
+  ESP_RETURN_ON_ERROR(
+      read_words(handle, SEN6X_COMMAND_READ_STATUS_WITHOUT_CLEAR, words, 2),
+      TAG, "Status read failed");
+
+  *status = ((uint32_t)words[0] << 16) | words[1];
+  return ESP_OK;
 }
 
 static float particle_band_concentration(uint16_t lower_tenths,

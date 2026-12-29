@@ -4,6 +4,8 @@
 
 #include "sen6x.h"
 
+#define SEN6X_STATUS_UNAVAILABLE UINT32_MAX
+
 typedef enum {
   SEN6X_STATE_ABSENT,
   SEN6X_STATE_STARTING,
@@ -16,6 +18,7 @@ typedef enum {
 typedef struct {
   sen6x_model_t model;
   sen6x_state_t state;
+  uint32_t device_status;
   sen6x_sample_t sample;
 } sen6x_reading_t;
 

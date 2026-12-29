@@ -8,6 +8,7 @@ void sen6x_monitor_init(sen6x_monitor_t *monitor) {
   *monitor = (sen6x_monitor_t){
       .reading.model = SEN6X_MODEL_UNKNOWN,
       .reading.state = SEN6X_STATE_ABSENT,
+      .reading.device_status = SEN6X_STATUS_UNAVAILABLE,
   };
   sen6x_sample_clear(&monitor->reading.sample);
 }
@@ -39,6 +40,7 @@ esp_err_t sen6x_monitor_poll(sen6x_monitor_t *monitor, sen6x_handle_t sensor,
     return ESP_ERR_INVALID_ARG;
   }
 
+  monitor->reading.device_status = SEN6X_STATUS_UNAVAILABLE;
   sen6x_model_t model;
   esp_err_t err = sen6x_detect(sensor, &model);
   if (err != ESP_OK) {
@@ -72,6 +74,7 @@ esp_err_t sen6x_monitor_poll(sen6x_monitor_t *monitor, sen6x_handle_t sensor,
     monitor->last_sample_us = now_us;
   }
 
+  sen6x_read_status(sensor, &monitor->reading.device_status);
   err = sen6x_read(sensor, &monitor->reading.sample);
   if ((err == ESP_ERR_NOT_FINISHED || err == ESP_ERR_INVALID_CRC) &&
       now_us - monitor->last_sample_us < SEN6X_SAMPLE_TIMEOUT_US) {

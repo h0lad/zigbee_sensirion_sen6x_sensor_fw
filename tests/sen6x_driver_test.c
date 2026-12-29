@@ -14,6 +14,7 @@ static bool s_absent;
 static bool s_bus_stuck;
 static bool s_bad_measurement;
 static bool s_bad_counts;
+static bool s_bad_status;
 static uint16_t s_counts[] = {301, 345, 353, 353, 354};
 
 static unsigned s_resets;
@@ -101,6 +102,11 @@ esp_err_t i2c_master_receive(i2c_master_dev_handle_t device, uint8_t *data,
   } else if (s_command == 0x0202) {
     assert(size == 3);
     response[1] = s_ready;
+  } else if (s_command == 0xd206) {
+    assert(size == 6);
+    response[1] = 0x20;
+    response[2] = 0x08;
+    response[3] = 0x10;
   } else if (s_command == 0x0316) {
     assert(size == 15);
 
@@ -131,7 +137,8 @@ esp_err_t i2c_master_receive(i2c_master_dev_handle_t device, uint8_t *data,
     data[i * 3 + 2] = sen6x_crc(&response[i * 2], 2);
   }
 
-  if (s_corrupt || (s_bad_counts && s_command == 0x0316) ||
+  if (s_corrupt || (s_bad_status && s_command == 0xd206) ||
+      (s_bad_counts && s_command == 0x0316) ||
       (s_bad_measurement && s_command == s_read_command)) {
     data[size - 1] ^= 1;
   }
@@ -171,11 +178,19 @@ static void test_sensor_changes(sen6x_handle_t sensor) {
   assert(sen6x_monitor_poll(&monitor, sensor, 4000000) == ESP_OK);
   assert(monitor.reading.state == SEN6X_STATE_READY && s_starts == starts + 1);
   assert(monitor.reading.sample.values[SEN6X_CO2] == 100.0f);
+  assert(monitor.reading.device_status == 0x00200810);
+
+  s_bad_status = true;
+  assert(sen6x_monitor_poll(&monitor, sensor, 5000000) == ESP_OK);
+  assert(monitor.reading.device_status == SEN6X_STATUS_UNAVAILABLE);
+  assert(monitor.reading.sample.values[SEN6X_CO2] == 100.0f);
+  s_bad_status = false;
 
   s_absent = true;
   assert(sen6x_monitor_poll(&monitor, sensor, 6000000) == ESP_ERR_NOT_FOUND);
   assert_unavailable(&monitor, SEN6X_STATE_ABSENT);
   assert(monitor.reading.model == SEN6X_MODEL_UNKNOWN);
+  assert(monitor.reading.device_status == SEN6X_STATUS_UNAVAILABLE);
 
   s_absent = false;
   s_ready = false;
