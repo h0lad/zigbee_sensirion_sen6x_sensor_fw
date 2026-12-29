@@ -6,12 +6,14 @@ ESP32-C6 + ESP-IDF 6.0 + esp-zigbee-sdk
 
 ## Wiring
 
-| SEN6x | ESP32-C6 |
-| --- | --- |
-| 1 · VDD | 3.3 V |
-| 2 · GND | GND |
-| 3 · SDA | D10 / GPIO18 |
-| 4 · SCL | D9 / GPIO20 |
+| SEN6x | [Sensirion wire color](https://developer.sensirion.com/product-support/sen6x-environmental-sensor-node) | ESP32-C6 |
+| --- | --- | --- |
+| 1 · VDD | Red | 3.3 V |
+| 2 · GND | Black | GND |
+| 3 · SDA | Green | D10 / GPIO18 |
+| 4 · SCL | Yellow | D9 / GPIO20 |
+| 5 · GND | Blue | Optional, internally tied to pin 2 |
+| 6 · VDD | Violet | Optional, internally tied to pin 1 |
 
 
 Important:
