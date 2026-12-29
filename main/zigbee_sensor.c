@@ -202,7 +202,7 @@ bool zigbee_sensor_reporting(report_config_t *config) {
   uint16_t minimum = zigbee_sensor_report_interval(0);
   if (!minimum || !read_setting(SENSOR_ADAPTIVE_ATTRIBUTE, &enabled) ||
       enabled > 1 || !read_setting(SENSOR_MAX_INTERVAL_ATTRIBUTE, &maximum) ||
-      maximum < 300 || maximum > 3600 ||
+      maximum < 300 || maximum > 3600 || minimum > maximum ||
       !read_setting(SENSOR_LEARNING_ATTRIBUTE, &minutes) || minutes < 5 ||
       minutes > REPORT_MAX_MINUTES) {
     return false;

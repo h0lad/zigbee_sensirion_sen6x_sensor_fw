@@ -33,9 +33,12 @@ typedef struct {
   unsigned count;
   int confirmations;
   bool pending;
+  uint32_t failed_s;
+  unsigned retry_s;
 } report_channel_t;
 
 float reporting_update(report_channel_t *channel, sen6x_value_t field,
                        const report_config_t *config, uint32_t now_s,
                        float value, bool force, bool *send);
+void reporting_failed(report_channel_t *channel, uint32_t now_s);
 void reporting_sent(report_channel_t *channel, uint32_t now_s, float value);

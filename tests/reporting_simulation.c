@@ -92,6 +92,9 @@ static float sample(sen6x_value_t field, unsigned t, float *level,
   }
 
   float value = fmaxf(0, *level + scale * *noise);
+  if (field == SEN6X_VOC_INDEX || field == SEN6X_NOX_INDEX) {
+    value = fmaxf(value, 1);
+  }
   if (particles && t % 3701 == 500) {
     value += s->step;
   }

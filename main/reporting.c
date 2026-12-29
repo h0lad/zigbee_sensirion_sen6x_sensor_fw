@@ -102,14 +102,45 @@ static bool observe(report_channel_t *c, unsigned capacity, uint32_t window,
   return complete;
 }
 
+static bool valid_value(sen6x_value_t field, float value) {
+  if (!isfinite(value)) {
+    return false;
+  }
+  switch (field) {
+  case SEN6X_TEMPERATURE:
+    return value >= -40 && value <= 80;
+  case SEN6X_HUMIDITY:
+    return value >= 0 && value <= 100;
+  case SEN6X_CO2:
+    return value >= 0 && value <= 40000;
+  case SEN6X_FORMALDEHYDE:
+    return value >= 0 && value <= 2000;
+  case SEN6X_VOC_INDEX:
+  case SEN6X_NOX_INDEX:
+    return value >= 1 && value <= 500;
+  default:
+    return value >= 0 && value <= 6553.4f;
+  }
+}
+
 float reporting_update(report_channel_t *c, sen6x_value_t field,
                        const report_config_t *config, uint32_t now_s,
                        float value, bool force, bool *send) {
+  *send = false;
+  if (field < REPORT_FIRST || field >= SEN6X_VALUE_COUNT ||
+      config->learning_minutes < 5 ||
+      config->learning_minutes > REPORT_MAX_MINUTES || config->minimum_s < 5 ||
+      config->minimum_s > config->maximum_s || config->maximum_s < 300 ||
+      config->maximum_s > 3600) {
+    return NAN;
+  }
+
   report_stats_t *s = &c->stats;
-  bool available = isfinite(value);
+  bool available = valid_value(field, value);
+  bool retry = force || now_s - c->failed_s >= c->retry_s;
   bool transition = !s->sent || available != isfinite(s->last);
   c->pending |= force || transition;
-  *send = c->pending;
+  *send = c->pending && retry;
 
   if (!available) {
     c->count = 0;
@@ -141,13 +172,13 @@ float reporting_update(report_channel_t *c, sen6x_value_t field,
                   fmaxf(limit->relative * fabsf(reference), 3.5f * s->noise))
           : limit->fixed;
 
-  if (*send) {
+  if (c->pending) {
     return value;
   }
 
   uint32_t age = now_s - s->sent_s;
   if (age >= config->maximum_s) {
-    *send = true;
+    *send = retry;
     return config->adaptive && isfinite(c->previous) ? c->previous : value;
   }
 
@@ -171,9 +202,17 @@ float reporting_update(report_channel_t *c, sen6x_value_t field,
     }
   }
 
-  *send =
-      abs(c->confirmations) >= required && (urgent || age >= config->minimum_s);
+  *send = retry && abs(c->confirmations) >= required &&
+          (urgent || age >= config->minimum_s);
   return *send ? s->current : value;
+}
+
+void reporting_failed(report_channel_t *c, uint32_t now_s) {
+  c->failed_s = now_s;
+  c->retry_s = c->retry_s ? c->retry_s * 2 : 1;
+  if (c->retry_s > 30) {
+    c->retry_s = 30;
+  }
 }
 
 void reporting_sent(report_channel_t *c, uint32_t now_s, float value) {
@@ -181,5 +220,6 @@ void reporting_sent(report_channel_t *c, uint32_t now_s, float value) {
   c->stats.last = value;
   c->stats.sent_s = now_s;
   c->pending = false;
+  c->retry_s = 0;
   c->confirmations = 0;
 }
