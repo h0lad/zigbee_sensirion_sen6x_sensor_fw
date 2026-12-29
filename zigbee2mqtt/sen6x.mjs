@@ -37,31 +37,12 @@ const measurements =
         invalid : 65535,
         change : 100
       },
-      {cluster : 'pm25Measurement', property : 'pm25', change : 1},
       {
         cluster : 'msCO2',
         property : 'co2',
         scale : 1000000,
         change : 0.00005,
         requires : 'co2'
-      },
-      {
-        endpoint : 2,
-        property : 'pm1',
-        unit : 'µg/m³',
-        description : 'PM1.0 mass concentration'
-      },
-      {
-        endpoint : 3,
-        property : 'pm4',
-        unit : 'µg/m³',
-        description : 'PM4.0 mass concentration'
-      },
-      {
-        endpoint : 4,
-        property : 'pm10',
-        unit : 'µg/m³',
-        description : 'PM10.0 mass concentration'
       },
       {
         endpoint : 5,
@@ -81,6 +62,46 @@ const measurements =
         unit : 'ppb',
         description : 'Formaldehyde concentration',
         requires : 'formaldehyde'
+      },
+      {
+        endpoint : 8,
+        property : 'particles_03_05',
+        unit : 'particles/cm³',
+        description : 'Particles 0.3–0.5 µm',
+        change : 0.1,
+        requires : 'universal'
+      },
+      {
+        endpoint : 9,
+        property : 'particles_05_1',
+        unit : 'particles/cm³',
+        description : 'Particles 0.5–1 µm',
+        change : 0.1,
+        requires : 'universal'
+      },
+      {
+        endpoint : 10,
+        property : 'particles_1_25',
+        unit : 'particles/cm³',
+        description : 'Particles 1–2.5 µm',
+        change : 0.1,
+        requires : 'universal'
+      },
+      {
+        endpoint : 11,
+        property : 'particles_25_4',
+        unit : 'particles/cm³',
+        description : 'Particles 2.5–4 µm',
+        change : 0.1,
+        requires : 'universal'
+      },
+      {
+        endpoint : 12,
+        property : 'particles_4_10',
+        unit : 'particles/cm³',
+        description : 'Particles 4–10 µm',
+        change : 0.1,
+        requires : 'universal'
       },
     ].map((field) => field.cluster
                          ? {endpoint : 1, attribute : 'measuredValue', ...field}
@@ -281,8 +302,9 @@ function decodeStatus({sensorModel, sensorState, routerStatistics}) {
       sensorState !== undefined && result.sensor_status !== 'ready';
 
   for (const field of measurements) {
-    if (unavailable || (sensorModel !== undefined && field.requires &&
-                        !detected?.[field.requires])) {
+    if (unavailable ||
+        (sensorModel !== undefined && field.requires &&
+         field.requires !== 'universal' && !detected?.[field.requires])) {
       result[field.property] = null;
     }
   }
@@ -418,6 +440,12 @@ function createDefinition(variant) {
 
       for (const field of fields) {
         const target = device.getEndpoint(field.endpoint);
+        const missingOptionalEndpoint =
+            !target && field.requires === 'universal';
+        if (missingOptionalEndpoint) {
+          continue;
+        }
+
         await reporting.bind(target, coordinatorEndpoint, [ field.cluster ]);
         await target.configureReporting(field.cluster, [ {
                                           attribute : field.attribute,

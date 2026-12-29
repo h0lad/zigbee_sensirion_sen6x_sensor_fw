@@ -16,21 +16,23 @@ static const char *TAG = "sen6x_router";
 static zigbee_measurement_t s_measurements[SEN6X_VALUE_COUNT] = {
     [SEN6X_TEMPERATURE] = {ZIGBEE_TEMPERATURE},
     [SEN6X_HUMIDITY] = {ZIGBEE_HUMIDITY},
-    [SEN6X_PM2_5] = {ZIGBEE_PM25},
     [SEN6X_CO2] = {ZIGBEE_CO2},
-    [SEN6X_PM1] = {ZIGBEE_ANALOG, 2, "PM1.0"},
-    [SEN6X_PM4] = {ZIGBEE_ANALOG, 3, "PM4.0"},
-    [SEN6X_PM10] = {ZIGBEE_ANALOG, 4, "PM10.0"},
     [SEN6X_VOC_INDEX] = {ZIGBEE_ANALOG, 5, "VOC index"},
     [SEN6X_NOX_INDEX] = {ZIGBEE_ANALOG, 6, "NOx index"},
     [SEN6X_FORMALDEHYDE] = {ZIGBEE_ANALOG, 7, "Formaldehyde ppb"},
+
+    [SEN6X_PARTICLES_03_05] = {ZIGBEE_ANALOG, 8, "0.3-0.5 um particles/cm3"},
+    [SEN6X_PARTICLES_05_1] = {ZIGBEE_ANALOG, 9, "0.5-1 um particles/cm3"},
+    [SEN6X_PARTICLES_1_25] = {ZIGBEE_ANALOG, 10, "1-2.5 um particles/cm3"},
+    [SEN6X_PARTICLES_25_4] = {ZIGBEE_ANALOG, 11, "2.5-4 um particles/cm3"},
+    [SEN6X_PARTICLES_4_10] = {ZIGBEE_ANALOG, 12, "4-10 um particles/cm3"},
 };
 
 static const zigbee_sensor_profile_t s_profile = {
     .manufacturer = "DIY-SEN6",
     .model = "SEN6x-Router",
-    .measurements = s_measurements,
-    .count = SEN6X_VALUE_COUNT,
+    .measurements = &s_measurements[SEN6X_FIRST_ZIGBEE_VALUE],
+    .count = SEN6X_ZIGBEE_VALUE_COUNT,
     .interval_s = CONFIG_SEN6X_REPORT_INTERVAL,
 };
 
@@ -115,7 +117,8 @@ static void sensor_task(void *arg) {
     }
 
     zigbee_router_publish(info ? reading->model : UINT8_MAX, reading->state,
-                          reading->sample.values, SEN6X_VALUE_COUNT);
+                          &reading->sample.values[SEN6X_FIRST_ZIGBEE_VALUE],
+                          s_profile.count);
   }
 }
 

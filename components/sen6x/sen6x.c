@@ -17,6 +17,7 @@ typedef enum {
   SEN6X_COMMAND_START = 0x0021,
   SEN6X_COMMAND_STOP = 0x0104,
   SEN6X_COMMAND_DATA_READY = 0x0202,
+  SEN6X_COMMAND_NUMBER_CONCENTRATION = 0x0316,
   SEN6X_COMMAND_PRODUCT_NAME = 0xd014,
 } sen6x_command_t;
 
@@ -172,6 +173,31 @@ esp_err_t sen6x_start(sen6x_handle_t handle) {
   return send_command(handle, SEN6X_COMMAND_START, 50);
 }
 
+static float particle_band_concentration(uint16_t lower_tenths,
+                                         uint16_t upper_tenths) {
+  if (lower_tenths == UINT16_MAX || upper_tenths == UINT16_MAX ||
+      upper_tenths < lower_tenths) {
+    return NAN;
+  }
+
+  return (upper_tenths - lower_tenths) / 10.0f;
+}
+
+static void add_particle_bands_if_available(sen6x_handle_t handle,
+                                            sen6x_sample_t *sample) {
+  uint16_t cumulative[SEN6X_PARTICLE_BAND_COUNT];
+  if (read_words(handle, SEN6X_COMMAND_NUMBER_CONCENTRATION, cumulative,
+                 SEN6X_PARTICLE_BAND_COUNT) != ESP_OK) {
+    return;
+  }
+
+  for (unsigned i = 0; i < SEN6X_PARTICLE_BAND_COUNT; i++) {
+    uint16_t previous = i == 0 ? 0 : cumulative[i - 1];
+    sample->values[SEN6X_PARTICLES_03_05 + i] =
+        particle_band_concentration(previous, cumulative[i]);
+  }
+}
+
 esp_err_t sen6x_read(sen6x_handle_t handle, sen6x_sample_t *sample) {
   ESP_RETURN_ON_FALSE(handle != NULL && sample != NULL, ESP_ERR_INVALID_ARG,
                       TAG, "Missing sensor or sample");
@@ -201,6 +227,7 @@ esp_err_t sen6x_read(sen6x_handle_t handle, sen6x_sample_t *sample) {
 
   for (unsigned i = 0; i < SEN6X_VALUE_COUNT; i++) {
     if (isfinite(next.values[i])) {
+      add_particle_bands_if_available(handle, &next);
       *sample = next;
       return ESP_OK;
     }

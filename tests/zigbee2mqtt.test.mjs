@@ -35,27 +35,19 @@ function receive(definition, cluster, value, endpoint = 1) {
 
 test('all sensor variants expose their available measurements', () => {
   const properties = {
-    SEN62 : [ 'temperature', 'humidity', 'pm25', 'pm1', 'pm4', 'pm10' ],
-    SEN63C : [ 'temperature', 'humidity', 'pm25', 'co2', 'pm1', 'pm4', 'pm10' ],
-    SEN65 : [
-      'temperature', 'humidity', 'pm25', 'pm1', 'pm4', 'pm10', 'voc_index',
-      'nox_index'
-    ],
-    SEN66 : [
-      'temperature', 'humidity', 'pm25', 'co2', 'pm1', 'pm4', 'pm10',
-      'voc_index', 'nox_index'
-    ],
-    SEN68 : [
-      'temperature', 'humidity', 'pm25', 'pm1', 'pm4', 'pm10', 'voc_index',
-      'nox_index', 'formaldehyde'
-    ],
+    SEN62 : [ 'temperature', 'humidity' ],
+    SEN63C : [ 'temperature', 'humidity', 'co2' ],
+    SEN65 : [ 'temperature', 'humidity', 'voc_index', 'nox_index' ],
+    SEN66 : [ 'temperature', 'humidity', 'co2', 'voc_index', 'nox_index' ],
+    SEN68 :
+        [ 'temperature', 'humidity', 'voc_index', 'nox_index', 'formaldehyde' ],
     SEN69C : [
-      'temperature', 'humidity', 'pm25', 'co2', 'pm1', 'pm4', 'pm10',
-      'voc_index', 'nox_index', 'formaldehyde'
+      'temperature', 'humidity', 'co2', 'voc_index', 'nox_index', 'formaldehyde'
     ],
     SEN6x : [
-      'temperature', 'humidity', 'pm25', 'co2', 'pm1', 'pm4', 'pm10',
-      'voc_index', 'nox_index', 'formaldehyde', 'sensor_model', 'sensor_status'
+      'temperature', 'humidity', 'co2', 'voc_index', 'nox_index',
+      'formaldehyde', 'particles_03_05', 'particles_05_1', 'particles_1_25',
+      'particles_25_4', 'particles_4_10', 'sensor_model', 'sensor_status'
     ],
   };
 
@@ -81,9 +73,6 @@ test(
       assert.deepEqual(
           receive(definition, 'msRelativeHumidity', {measuredValue : 4567}),
           {humidity : 45.67});
-      assert.deepEqual(
-          receive(definition, 'pm25Measurement', {measuredValue : 12.3}),
-          {pm25 : 12.3});
       assert.deepEqual(receive(definition, 'msCO2', {measuredValue : 0.001234}),
                        {co2 : 1234});
       assert.deepEqual(
@@ -108,6 +97,23 @@ test(
           undefined);
       assert.equal(receive(definition, 'msCO2', {}), undefined);
     });
+
+test('particle size bands use distinct endpoints and preserve zero counts',
+     () => {
+       const definition =
+           definitions.find((entry) => entry.model === 'SEN6x-Router');
+       const bands = [
+         'particles_03_05', 'particles_05_1', 'particles_1_25',
+         'particles_25_4', 'particles_4_10'
+       ];
+       bands.forEach((property, i) => {
+         for (const value of [0, 0.1, 23.4, NaN]) {
+           assert.deepEqual(receive(definition, 'genAnalogInput',
+                                    {presentValue : value}, 8 + i),
+                            {[property] : Number.isNaN(value) ? null : value});
+         }
+       });
+     });
 
 test(
     'configure binds every supported cluster and requests correctly scaled reporting',
@@ -145,14 +151,17 @@ test(
 
         await definition.configure(device, coordinator);
         assert.equal(saved, true);
+        assert.ok(
+            bindings.every(({id, cluster}) => cluster !== 'pm25Measurement' &&
+                                              ![2, 3, 4].includes(id)));
         assert.equal(device.powerSource, 'DC Source');
 
         const universal = definition.model === 'SEN6x-Router';
         assert.equal(bindings.length,
-                     universal ? 11 : definition.exposes.length);
+                     universal ? 12 : definition.exposes.length);
         assert.equal(
             reports.reduce((count, report) => count + report.config.length, 0),
-            universal ? 13 : definition.exposes.length);
+            universal ? 14 : definition.exposes.length);
 
         for (const report of reports) {
           if (report.cluster === 'sen6xSensor') {
@@ -177,7 +186,7 @@ test(
           await definition.toZigbee[0].convertGet(null, property, {device});
         }
 
-        assert.equal(reads.length, universal ? definition.exposes.length + 11
+        assert.equal(reads.length, universal ? definition.exposes.length + 12
                                              : definition.exposes.length * 2);
       }
     });

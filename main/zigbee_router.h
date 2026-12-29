@@ -3,7 +3,11 @@
 #include <stdbool.h>
 
 #include "esp_err.h"
+#include "sen6x_monitor.h"
 #include "zigbee_sensor.h"
+
+#define SEN6X_FIRST_ZIGBEE_VALUE (SEN6X_PM1 + SEN6X_PM_MASS_COUNT)
+#define SEN6X_ZIGBEE_VALUE_COUNT (SEN6X_VALUE_COUNT - SEN6X_FIRST_ZIGBEE_VALUE)
 
 esp_err_t zigbee_router_start(const zigbee_sensor_profile_t *profile);
 

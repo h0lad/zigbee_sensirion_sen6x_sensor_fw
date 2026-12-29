@@ -82,11 +82,6 @@ measurement_cluster(zigbee_measurement_type_t type) {
       .measured_value = UINT16_MAX,
       .max_measured_value = 10000,
   };
-  const ezb_zcl_pm2_5_measurement_cluster_server_config_t pm25 = {
-      .measured_value = NAN,
-      .max_measured_value =
-          EZB_ZCL_PM2_5_MEASUREMENT_MAX_MEASURED_VALUE_MAX_VALUE,
-  };
   const ezb_zcl_carbon_dioxide_measurement_cluster_server_config_t co2 = {
       .measured_value = NAN,
       .max_measured_value = 0.065534f,
@@ -99,9 +94,6 @@ measurement_cluster(zigbee_measurement_type_t type) {
   case ZIGBEE_HUMIDITY:
     return ezb_zcl_rel_humidity_measurement_create_cluster_desc(
         &humidity, EZB_ZCL_CLUSTER_SERVER);
-  case ZIGBEE_PM25:
-    return ezb_zcl_pm2_5_measurement_create_cluster_desc(
-        &pm25, EZB_ZCL_CLUSTER_SERVER);
   case ZIGBEE_CO2:
     return ezb_zcl_carbon_dioxide_measurement_create_cluster_desc(
         &co2, EZB_ZCL_CLUSTER_SERVER);
@@ -261,10 +253,6 @@ void zigbee_sensor_update(const zigbee_sensor_profile_t *profile, uint8_t model,
               &humidity, report);
       break;
     }
-    case ZIGBEE_PM25:
-      publish(SENSOR_ENDPOINT, EZB_ZCL_CLUSTER_ID_PM2_5_MEASUREMENT, 0, &value,
-              report);
-      break;
     case ZIGBEE_CO2:
       value /= 1000000.0f;
       publish(SENSOR_ENDPOINT, EZB_ZCL_CLUSTER_ID_CARBON_DIOXIDE_MEASUREMENT, 0,

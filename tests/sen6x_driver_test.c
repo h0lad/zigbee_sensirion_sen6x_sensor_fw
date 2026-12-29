@@ -13,6 +13,8 @@ static bool s_corrupt;
 static bool s_absent;
 static bool s_bus_stuck;
 static bool s_bad_measurement;
+static bool s_bad_counts;
+static uint16_t s_counts[] = {301, 345, 353, 353, 354};
 
 static unsigned s_resets;
 static uint8_t s_ready = 1;
@@ -99,6 +101,13 @@ esp_err_t i2c_master_receive(i2c_master_dev_handle_t device, uint8_t *data,
   } else if (s_command == 0x0202) {
     assert(size == 3);
     response[1] = s_ready;
+  } else if (s_command == 0x0316) {
+    assert(size == 15);
+
+    for (size_t i = 0; i < 5; i++) {
+      response[2 * i] = s_counts[i] >> 8;
+      response[2 * i + 1] = s_counts[i] & 0xff;
+    }
   } else {
     assert(s_command == s_read_command);
     assert(size == s_measurement_words * 3);
@@ -122,7 +131,8 @@ esp_err_t i2c_master_receive(i2c_master_dev_handle_t device, uint8_t *data,
     data[i * 3 + 2] = sen6x_crc(&response[i * 2], 2);
   }
 
-  if (s_corrupt || (s_bad_measurement && s_command == s_read_command)) {
+  if (s_corrupt || (s_bad_counts && s_command == 0x0316) ||
+      (s_bad_measurement && s_command == s_read_command)) {
     data[size - 1] ^= 1;
   }
 
@@ -287,9 +297,33 @@ int main(void) {
     assert(sen6x_start(sensor) == ESP_OK);
     assert(s_command == 0x0021);
     assert(sen6x_read(sensor, &sample) == ESP_OK);
+    assert(sample.values[SEN6X_PARTICLES_03_05] == 30.1f);
+    assert(sample.values[SEN6X_PARTICLES_05_1] == 4.4f);
+    assert(sample.values[SEN6X_PARTICLES_1_25] == 0.8f);
+    assert(sample.values[SEN6X_PARTICLES_25_4] == 0.0f);
+    assert(sample.values[SEN6X_PARTICLES_4_10] == 0.1f);
     assert(sample.values[SEN6X_PM2_5] == 10.0f);
     assert(sample.values[SEN6X_TEMPERATURE] == 0.5f);
   }
+
+  s_counts[1] = UINT16_MAX;
+  s_counts[3] = 352;
+  assert(sen6x_read(sensor, &sample) == ESP_OK);
+  assert(sample.values[SEN6X_PARTICLES_03_05] == 30.1f);
+  assert(isnan(sample.values[SEN6X_PARTICLES_05_1]));
+  assert(isnan(sample.values[SEN6X_PARTICLES_1_25]));
+  assert(isnan(sample.values[SEN6X_PARTICLES_25_4]));
+  assert(sample.values[SEN6X_PARTICLES_4_10] == 0.2f);
+
+  s_bad_counts = true;
+  assert(sen6x_read(sensor, &sample) == ESP_OK);
+  assert(sample.values[SEN6X_PM2_5] == 10.0f);
+
+  for (unsigned i = SEN6X_PARTICLES_03_05; i < SEN6X_VALUE_COUNT; i++) {
+    assert(isnan(sample.values[i]));
+  }
+
+  s_bad_counts = false;
 
   s_corrupt = true;
   assert(sen6x_detect(sensor, &model) == ESP_ERR_INVALID_CRC);

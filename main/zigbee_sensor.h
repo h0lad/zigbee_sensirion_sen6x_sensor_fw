@@ -7,7 +7,6 @@
 typedef enum {
   ZIGBEE_TEMPERATURE = 1,
   ZIGBEE_HUMIDITY,
-  ZIGBEE_PM25,
   ZIGBEE_CO2,
   ZIGBEE_ANALOG,
 } zigbee_measurement_type_t;

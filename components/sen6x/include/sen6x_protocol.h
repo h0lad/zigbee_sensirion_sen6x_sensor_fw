@@ -27,8 +27,18 @@ typedef enum {
   SEN6X_NOX_INDEX,
   SEN6X_CO2,
   SEN6X_FORMALDEHYDE,
+
+  SEN6X_PARTICLES_03_05,
+  SEN6X_PARTICLES_05_1,
+  SEN6X_PARTICLES_1_25,
+  SEN6X_PARTICLES_25_4,
+  SEN6X_PARTICLES_4_10,
   SEN6X_VALUE_COUNT,
 } sen6x_value_t;
+
+#define SEN6X_PM_MASS_COUNT (SEN6X_PM10 - SEN6X_PM1 + 1)
+#define SEN6X_PARTICLE_BAND_COUNT                                              \
+  (SEN6X_PARTICLES_4_10 - SEN6X_PARTICLES_03_05 + 1)
 
 typedef struct {
   const char *name;
