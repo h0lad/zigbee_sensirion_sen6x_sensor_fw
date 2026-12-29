@@ -272,6 +272,27 @@ static void test_sensor_changes(sen6x_handle_t sensor) {
   assert_unavailable(&monitor, SEN6X_STATE_ERROR);
 }
 
+static void test_co2_conditioning(sen6x_handle_t sensor) {
+  sen6x_monitor_t monitor;
+  sen6x_monitor_init(&monitor);
+  s_product = "SEN63C";
+  s_read_command = 0x0471;
+  s_measurement_words = 7;
+  s_ready = 1;
+  unsigned starts = s_starts;
+  assert(sen6x_monitor_poll(&monitor, sensor, 0) == ESP_OK);
+
+  s_read_error = true;
+  assert(sen6x_monitor_poll(&monitor, sensor, 2000000) == ESP_FAIL);
+  s_read_error = false;
+  assert(sen6x_monitor_poll(&monitor, sensor, 24000000) ==
+         ESP_ERR_NOT_FINISHED);
+  assert_unavailable(&monitor, SEN6X_STATE_STARTING);
+  assert(s_starts == starts + 1);
+  assert(sen6x_monitor_poll(&monitor, sensor, 26000000) == ESP_OK);
+  assert(s_starts == starts + 2);
+}
+
 int main(void) {
   const sen6x_config_t config = {.sda_gpio = 18, .scl_gpio = 20};
   sen6x_handle_t sensor;
@@ -346,6 +367,7 @@ int main(void) {
   assert(sen6x_detect(NULL, &model) == ESP_ERR_INVALID_ARG);
   assert(sen6x_detect(sensor, NULL) == ESP_ERR_INVALID_ARG);
   test_sensor_changes(sensor);
+  test_co2_conditioning(sensor);
 
   sen6x_delete(sensor);
   puts("SEN6x driver detection tests passed");

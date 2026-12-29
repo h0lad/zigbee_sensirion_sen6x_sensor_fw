@@ -23,6 +23,7 @@ typedef struct {
   sen6x_reading_t reading;
   bool measuring;
   int64_t last_sample_us;
+  int64_t restart_after_us;
 } sen6x_monitor_t;
 
 void sen6x_monitor_init(sen6x_monitor_t *monitor);

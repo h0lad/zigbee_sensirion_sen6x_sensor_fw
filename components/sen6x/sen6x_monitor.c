@@ -1,6 +1,8 @@
 #include "sen6x_monitor.h"
 
 #define SEN6X_SAMPLE_TIMEOUT_US 10000000
+#define SEN6X_CO2_CONDITIONING_US 24000000
+#define SEN6X_START_SEQUENCE_BUDGET_US 2000000
 
 void sen6x_monitor_init(sen6x_monitor_t *monitor) {
   *monitor = (sen6x_monitor_t){
@@ -49,9 +51,21 @@ esp_err_t sen6x_monitor_poll(sen6x_monitor_t *monitor, sen6x_handle_t sensor,
     monitor->reading.state = SEN6X_STATE_STARTING;
     sen6x_sample_clear(&monitor->reading.sample);
 
+    bool needs_co2_conditioning =
+        model == SEN6X_MODEL_63C || model == SEN6X_MODEL_69C;
+    if (needs_co2_conditioning && now_us < monitor->restart_after_us) {
+      monitor->measuring = false;
+      return ESP_ERR_NOT_FINISHED;
+    }
+
     err = sen6x_start(sensor);
     if (err != ESP_OK) {
       return sensor_failed(monitor, err);
+    }
+
+    if (needs_co2_conditioning) {
+      monitor->restart_after_us =
+          now_us + SEN6X_START_SEQUENCE_BUDGET_US + SEN6X_CO2_CONDITIONING_US;
     }
 
     monitor->measuring = true;
