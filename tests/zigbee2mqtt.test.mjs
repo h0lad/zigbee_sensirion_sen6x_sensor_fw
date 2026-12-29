@@ -25,6 +25,24 @@ test('Zigbee2MQTT accepts every external definition', () => {
   }
 });
 
+test('particle headings show diameter ranges without changing MQTT keys', () => {
+  const definition = definitions.find(d => d.model === 'SEN6x-Router');
+  const prepared =
+      prepareDefinition({...definition, externalConverterName : 'sen6x.mjs'});
+  const bands = prepared.exposes.filter(e => e.property?.startsWith('particles_'));
+  assert.deepEqual(bands.map(e => [e.property, e.label]), [
+    ['particles_03_05', 'Particles 0.3–0.5 µm'],
+    ['particles_05_1', 'Particles 0.5–1 µm'],
+    ['particles_1_25', 'Particles 1–2.5 µm'],
+    ['particles_25_4', 'Particles 2.5–4 µm'],
+    ['particles_4_10', 'Particles 4–10 µm'],
+  ]);
+  for (const band of bands) {
+    assert.equal(band.unit, 'particles/cm³');
+    assert.equal(band.description, undefined);
+  }
+});
+
 function receive(definition, cluster, value, endpoint = 1) {
   const converter =
       definition.fromZigbee.find((entry) => entry.cluster === cluster);

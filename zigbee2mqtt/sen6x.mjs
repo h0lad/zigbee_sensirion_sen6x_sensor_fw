@@ -69,20 +69,19 @@ const measurements =
       {
         endpoint : 5,
         property : 'voc_index',
-        description : 'Sensirion VOC index',
+        label : 'VOC index',
         requires : 'gas'
       },
       {
         endpoint : 6,
         property : 'nox_index',
-        description : 'Sensirion NOx index',
+        label : 'NOx index',
         requires : 'gas'
       },
       {
         endpoint : 7,
         property : 'formaldehyde',
         unit : 'ppb',
-        description : 'Formaldehyde concentration',
         requires : 'formaldehyde'
       },
       {
@@ -90,7 +89,7 @@ const measurements =
         property : 'particles_03_05',
         unit : 'particles/cm³',
         decimals : 1,
-        description : 'Particles 0.3–0.5 µm',
+        label : 'Particles 0.3–0.5 µm',
         change : 0.1,
         requires : 'universal'
       },
@@ -99,7 +98,7 @@ const measurements =
         property : 'particles_05_1',
         unit : 'particles/cm³',
         decimals : 1,
-        description : 'Particles 0.5–1 µm',
+        label : 'Particles 0.5–1 µm',
         change : 0.1,
         requires : 'universal'
       },
@@ -108,7 +107,7 @@ const measurements =
         property : 'particles_1_25',
         unit : 'particles/cm³',
         decimals : 1,
-        description : 'Particles 1–2.5 µm',
+        label : 'Particles 1–2.5 µm',
         change : 0.1,
         requires : 'universal'
       },
@@ -117,7 +116,7 @@ const measurements =
         property : 'particles_25_4',
         unit : 'particles/cm³',
         decimals : 1,
-        description : 'Particles 2.5–4 µm',
+        label : 'Particles 2.5–4 µm',
         change : 0.1,
         requires : 'universal'
       },
@@ -126,7 +125,7 @@ const measurements =
         property : 'particles_4_10',
         unit : 'particles/cm³',
         decimals : 1,
-        description : 'Particles 4–10 µm',
+        label : 'Particles 4–10 µm',
         change : 0.1,
         requires : 'universal'
       },
@@ -307,13 +306,11 @@ function decodeStatus({
   return result;
 }
 
-function measurementExpose({property, description, unit}) {
-  if (!description) {
-    return e[property]().withAccess(access.STATE_GET);
-  }
-
-  const expose =
-      e.numeric(property, access.STATE_GET).withDescription(description);
+function measurementExpose({cluster, property, label, unit}) {
+  const expose = cluster === 'genAnalogInput'
+                     ? e.numeric(property, access.STATE_GET)
+                     : e[property]().withAccess(access.STATE_GET);
+  if (label) expose.withLabel(label);
   return unit ? expose.withUnit(unit) : expose;
 }
 
