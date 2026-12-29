@@ -18,6 +18,7 @@ typedef enum {
   SEN6X_COMMAND_STOP = 0x0104,
   SEN6X_COMMAND_DATA_READY = 0x0202,
   SEN6X_COMMAND_NUMBER_CONCENTRATION = 0x0316,
+  SEN6X_COMMAND_FAN_CLEANING = 0x5607,
   SEN6X_COMMAND_READ_STATUS_WITHOUT_CLEAR = 0xd206,
   SEN6X_COMMAND_PRODUCT_NAME = 0xd014,
 } sen6x_command_t;
@@ -163,14 +164,24 @@ esp_err_t sen6x_detect(sen6x_handle_t handle, sen6x_model_t *model) {
   return ESP_OK;
 }
 
-esp_err_t sen6x_start(sen6x_handle_t handle) {
+static esp_err_t stop_measurement(sen6x_handle_t handle) {
   ESP_RETURN_ON_FALSE(handle != NULL, ESP_ERR_INVALID_ARG, TAG,
                       "Missing sensor");
   ESP_RETURN_ON_FALSE(sen6x_model_info(handle->model) != NULL,
                       ESP_ERR_INVALID_STATE, TAG,
                       "Detect sensor before starting");
-  ESP_RETURN_ON_ERROR(send_command(handle, SEN6X_COMMAND_STOP, 1400), TAG,
-                      "Stop failed");
+  return send_command(handle, SEN6X_COMMAND_STOP, 1400);
+}
+
+esp_err_t sen6x_start_fan_cleaning(sen6x_handle_t handle) {
+  ESP_RETURN_ON_ERROR(stop_measurement(handle), TAG,
+                      "Stop before fan cleaning failed");
+  return send_command(handle, SEN6X_COMMAND_FAN_CLEANING,
+                      SEN6X_COMMAND_DELAY_MS);
+}
+
+esp_err_t sen6x_start(sen6x_handle_t handle) {
+  ESP_RETURN_ON_ERROR(stop_measurement(handle), TAG, "Stop failed");
   return send_command(handle, SEN6X_COMMAND_START, 50);
 }
 

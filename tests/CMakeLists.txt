@@ -16,7 +16,7 @@ add_executable(sen6x_driver_test
                ../components/sen6x/sen6x.c
                ../components/sen6x/sen6x_monitor.c
                ../components/sen6x/sen6x_protocol.c)
-target_include_directories(sen6x_driver_test PRIVATE fakes ../components/sen6x/include)
+target_include_directories(sen6x_driver_test PRIVATE fakes ota_fakes ../components/sen6x/include)
 target_compile_features(sen6x_driver_test PRIVATE c_std_11)
 target_compile_options(sen6x_driver_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
 target_link_libraries(sen6x_driver_test PRIVATE m)

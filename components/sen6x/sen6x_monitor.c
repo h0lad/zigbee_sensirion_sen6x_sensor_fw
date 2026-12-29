@@ -1,8 +1,9 @@
 #include "sen6x_monitor.h"
+#include "esp_timer.h"
 
 #define SEN6X_SAMPLE_TIMEOUT_US 10000000
 #define SEN6X_CO2_CONDITIONING_US 24000000
-#define SEN6X_START_SEQUENCE_BUDGET_US 2000000
+#define SEN6X_FAN_CLEANING_US 10000000
 
 void sen6x_monitor_init(sen6x_monitor_t *monitor) {
   *monitor = (sen6x_monitor_t){
@@ -15,6 +16,7 @@ void sen6x_monitor_init(sen6x_monitor_t *monitor) {
 
 static esp_err_t sensor_failed(sen6x_monitor_t *monitor, esp_err_t error) {
   monitor->measuring = false;
+  monitor->clean_requested = false;
   sen6x_sample_clear(&monitor->reading.sample);
 
   switch (error) {
@@ -40,6 +42,12 @@ esp_err_t sen6x_monitor_poll(sen6x_monitor_t *monitor, sen6x_handle_t sensor,
     return ESP_ERR_INVALID_ARG;
   }
 
+  if (monitor->reading.state == SEN6X_STATE_CLEANING &&
+      now_us < monitor->restart_after_us) {
+    monitor->clean_requested = false;
+    return ESP_ERR_NOT_FINISHED;
+  }
+
   monitor->reading.device_status = SEN6X_STATUS_UNAVAILABLE;
   sen6x_model_t model;
   esp_err_t err = sen6x_detect(sensor, &model);
@@ -49,6 +57,7 @@ esp_err_t sen6x_monitor_poll(sen6x_monitor_t *monitor, sen6x_handle_t sensor,
   }
 
   if (!monitor->measuring || monitor->reading.model != model) {
+    monitor->clean_requested = false;
     monitor->reading.model = model;
     monitor->reading.state = SEN6X_STATE_STARTING;
     sen6x_sample_clear(&monitor->reading.sample);
@@ -67,11 +76,26 @@ esp_err_t sen6x_monitor_poll(sen6x_monitor_t *monitor, sen6x_handle_t sensor,
 
     if (needs_co2_conditioning) {
       monitor->restart_after_us =
-          now_us + SEN6X_START_SEQUENCE_BUDGET_US + SEN6X_CO2_CONDITIONING_US;
+          esp_timer_get_time() + SEN6X_CO2_CONDITIONING_US;
     }
 
     monitor->measuring = true;
     monitor->last_sample_us = now_us;
+  }
+
+  if (monitor->clean_requested && now_us >= monitor->restart_after_us) {
+    monitor->clean_requested = false;
+    monitor->measuring = false;
+
+    err = sen6x_start_fan_cleaning(sensor);
+    if (err != ESP_OK) {
+      return sensor_failed(monitor, err);
+    }
+
+    monitor->restart_after_us = esp_timer_get_time() + SEN6X_FAN_CLEANING_US;
+    monitor->reading.state = SEN6X_STATE_CLEANING;
+    sen6x_sample_clear(&monitor->reading.sample);
+    return ESP_ERR_NOT_FINISHED;
   }
 
   sen6x_read_status(sensor, &monitor->reading.device_status);

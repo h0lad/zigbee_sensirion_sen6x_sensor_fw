@@ -8,6 +8,12 @@
 #include "sen6x.h"
 #include "sen6x_monitor.h"
 
+static int64_t s_now;
+static unsigned s_cleans;
+static bool s_clean_error;
+
+int64_t esp_timer_get_time(void) { return s_now; }
+
 static const char *s_product;
 static bool s_corrupt;
 static bool s_absent;
@@ -79,7 +85,14 @@ esp_err_t i2c_master_transmit(i2c_master_dev_handle_t device,
                               const uint8_t *data, size_t size, int timeout) {
   assert(device == &s_device && size == 2 && timeout > 0);
   s_transmissions++;
+  uint16_t previous = s_command;
   s_command = ((uint16_t)data[0] << 8) | data[1];
+
+  if (s_command == 0x5607) {
+    assert(previous == 0x0104);
+    s_cleans++;
+    return s_clean_error ? ESP_FAIL : ESP_OK;
+  }
 
   if (s_command == 0x0021) {
     s_starts++;
@@ -290,6 +303,7 @@ static void test_sensor_changes(sen6x_handle_t sensor) {
 static void test_co2_conditioning(sen6x_handle_t sensor) {
   sen6x_monitor_t monitor;
   sen6x_monitor_init(&monitor);
+  s_now = 2000000;
   s_product = "SEN63C";
   s_read_command = 0x0471;
   s_measurement_words = 7;
@@ -304,8 +318,34 @@ static void test_co2_conditioning(sen6x_handle_t sensor) {
          ESP_ERR_NOT_FINISHED);
   assert_unavailable(&monitor, SEN6X_STATE_STARTING);
   assert(s_starts == starts + 1);
+
+  s_now = 28000000;
   assert(sen6x_monitor_poll(&monitor, sensor, 26000000) == ESP_OK);
   assert(s_starts == starts + 2);
+
+  monitor.clean_requested = true;
+  assert(sen6x_monitor_poll(&monitor, sensor, 30000000) == ESP_OK);
+  assert(s_cleans == 0);
+
+  s_now = 53500000;
+  assert(sen6x_monitor_poll(&monitor, sensor, 52000000) ==
+         ESP_ERR_NOT_FINISHED);
+  assert_unavailable(&monitor, SEN6X_STATE_CLEANING);
+  assert(s_cleans == 1);
+  unsigned transmissions = s_transmissions;
+  assert(sen6x_monitor_poll(&monitor, sensor, 63499999) ==
+         ESP_ERR_NOT_FINISHED);
+  assert(s_transmissions == transmissions);
+
+  s_now = 65000000;
+  assert(sen6x_monitor_poll(&monitor, sensor, 63500000) == ESP_OK);
+  assert(s_starts == starts + 3 && s_cleans == 1);
+
+  monitor.clean_requested = true;
+  s_clean_error = true;
+  assert(sen6x_monitor_poll(&monitor, sensor, 90000000) == ESP_FAIL);
+  assert_unavailable(&monitor, SEN6X_STATE_ERROR);
+  assert(!monitor.clean_requested && s_cleans == 2);
 }
 
 int main(void) {

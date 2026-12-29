@@ -12,6 +12,7 @@ typedef enum {
   SEN6X_STATE_READY,
   SEN6X_STATE_UNSUPPORTED,
   SEN6X_STATE_ERROR,
+  SEN6X_STATE_CLEANING,
   SEN6X_STATE_COUNT,
 } sen6x_state_t;
 
@@ -27,6 +28,8 @@ typedef struct {
   bool measuring;
   int64_t last_sample_us;
   int64_t restart_after_us;
+
+  bool clean_requested;
 } sen6x_monitor_t;
 
 void sen6x_monitor_init(sen6x_monitor_t *monitor);
