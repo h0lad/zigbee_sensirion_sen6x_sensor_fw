@@ -21,7 +21,7 @@ build_firmware:
     - >-
       python3 tools/build_ota.py --release-tag "$CI_COMMIT_TAG" --commit "$CI_COMMIT_SHA"
       --factory build/factory.bin --url "$CI_PROJECT_URL/-/releases/$CI_COMMIT_TAG/downloads/"
-    - python3 -m zipfile -c "$FIRMWARE.zip" "build/$FIRMWARE.factory.bin" "build/$FIRMWARE.ota" zigbee2mqtt/sen6x.mjs
+    - python3 -m zipfile -c "$FIRMWARE.zip" "build/$FIRMWARE.factory.bin" "build/$FIRMWARE.ota" zigbee2mqtt/sen6x.mjs tools/sen6x_cli.py
   artifacts:
     name: "$FIRMWARE"
     paths:

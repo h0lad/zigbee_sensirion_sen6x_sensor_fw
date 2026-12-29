@@ -26,7 +26,9 @@ jobs:
           cmake -S tests -B build-tests
           cmake --build build-tests --parallel
           ctest --test-dir build-tests --output-on-failure
-          python3 -m unittest discover -s tests -p '*_test.py'
+          python3 -m venv "$RUNNER_TEMP/serial-tests"
+          "$RUNNER_TEMP/serial-tests/bin/python" -m pip install pyserial==3.5
+          "$RUNNER_TEMP/serial-tests/bin/python" -m unittest discover -s tests -p '*_test.py'
 
       - name: Set up Node.js
         uses: actions/setup-node@v6
@@ -63,7 +65,7 @@ jobs:
           echo "firmware=$firmware" >> "$GITHUB_OUTPUT"
           build-tests/ota_image_test "$artifact_dir/$firmware.ota"
           OTA_IMAGE_FIXTURE="$artifact_dir/$firmware.ota" OTA_INDEX_FIXTURE="$artifact_dir/index.json" npm --prefix zigbee2mqtt run test:ota
-          cp zigbee2mqtt/sen6x.mjs "$artifact_dir/"
+          cp zigbee2mqtt/sen6x.mjs tools/sen6x_cli.py "$artifact_dir/"
           cp LICENSE LICENSE-EXCEPTION sdkconfig "$artifact_dir/"
           cp esp-zigbee-sdk/LICENSE "$artifact_dir/ESPRESSIF-LICENSE"
           git archive --format=tar.gz --output="$artifact_dir/sen6x-source.tar.gz" HEAD
