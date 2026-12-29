@@ -103,7 +103,7 @@ static void sensor_task(void *arg) {
 
     esp_err_t err = sensor ? ESP_OK : sen6x_create(&config, &sensor);
     if (err == ESP_OK) {
-      if (zigbee_router_take_clean_request() &&
+      if (zigbee_router_poll_cleaning(&monitor.clean_interval_days) &&
           reading->state == SEN6X_STATE_READY) {
         monitor.clean_requested = true;
       }

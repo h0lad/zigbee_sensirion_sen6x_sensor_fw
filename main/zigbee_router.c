@@ -292,12 +292,12 @@ static bool controls_ready(void) {
          (xEventGroupGetBits(s_events) & ROUTER_FRAMEWORK_READY) != 0;
 }
 
-bool zigbee_router_take_clean_request(void) {
+bool zigbee_router_poll_cleaning(uint8_t *interval_days) {
   if (!controls_ready() || !esp_zigbee_lock_acquire(pdMS_TO_TICKS(100))) {
     return false;
   }
 
-  bool requested = zigbee_sensor_take_clean_request();
+  bool requested = zigbee_sensor_poll_cleaning(interval_days);
 
   esp_zigbee_lock_release();
   return requested;

@@ -10,7 +10,7 @@
 #define SEN6X_ZIGBEE_VALUE_COUNT (SEN6X_VALUE_COUNT - SEN6X_FIRST_ZIGBEE_VALUE)
 
 esp_err_t zigbee_router_start(const zigbee_sensor_profile_t *profile);
-bool zigbee_router_take_clean_request(void);
+bool zigbee_router_poll_cleaning(uint8_t *interval_days);
 
 void zigbee_router_pair(void);
 void zigbee_router_reset(void);

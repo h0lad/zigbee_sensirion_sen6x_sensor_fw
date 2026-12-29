@@ -114,6 +114,7 @@ static void add_status_cluster(ezb_af_ep_desc_t endpoint) {
   uint32_t device_status = UINT32_MAX;
 
   uint8_t clean = 0;
+  uint8_t interval_days = 0;
   uint16_t revision = 1;
   uint8_t access = EZB_ZCL_ATTR_ACCESS_READ | EZB_ZCL_ATTR_ACCESS_REPORTING;
 
@@ -130,6 +131,10 @@ static void add_status_cluster(ezb_af_ep_desc_t endpoint) {
   check_zigbee(ezb_zcl_custom_cluster_desc_add_attr(
       status, SENSOR_CLEAN_ATTRIBUTE, EZB_ZCL_ATTR_TYPE_BOOL,
       EZB_ZCL_ATTR_ACCESS_WRITE_ONLY, &clean));
+  check_zigbee(ezb_zcl_custom_cluster_desc_add_attr(
+      status, SENSOR_CLEAN_INTERVAL_ATTRIBUTE, EZB_ZCL_ATTR_TYPE_UINT8,
+      EZB_ZCL_ATTR_ACCESS_READ_WRITE | EZB_ZCL_ATTR_ACCESS_PERSISTENT,
+      &interval_days));
 
   if (ezb_zcl_cluster_get_attr_desc(status,
                                     EZB_ZCL_ATTR_GLOBAL_CLUSTER_REVISION_ID,
@@ -143,7 +148,17 @@ static void add_status_cluster(ezb_af_ep_desc_t endpoint) {
   add_cluster(endpoint, status);
 }
 
-bool zigbee_sensor_take_clean_request(void) {
+bool zigbee_sensor_poll_cleaning(uint8_t *interval_days) {
+  ezb_zcl_attr_desc_t interval = ezb_zcl_get_attr_desc(
+      SENSOR_ENDPOINT, SENSOR_STATUS_CLUSTER, EZB_ZCL_CLUSTER_SERVER,
+      SENSOR_CLEAN_INTERVAL_ATTRIBUTE, EZB_ZCL_STD_MANUF_CODE);
+  uint8_t days;
+  if (interval &&
+      ezb_zcl_attr_desc_get_value(interval, &days) == EZB_ERR_NONE &&
+      days != UINT8_MAX) {
+    *interval_days = days;
+  }
+
   ezb_zcl_attr_desc_t attr = ezb_zcl_get_attr_desc(
       SENSOR_ENDPOINT, SENSOR_STATUS_CLUSTER, EZB_ZCL_CLUSTER_SERVER,
       SENSOR_CLEAN_ATTRIBUTE, EZB_ZCL_STD_MANUF_CODE);

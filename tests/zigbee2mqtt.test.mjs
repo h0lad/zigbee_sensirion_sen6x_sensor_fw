@@ -47,8 +47,8 @@ test('all sensor variants expose their available measurements', () => {
     SEN6x : [
       'temperature', 'humidity', 'co2', 'voc_index', 'nox_index',
       'formaldehyde', 'particles_03_05', 'particles_05_1', 'particles_1_25',
-      'particles_25_4', 'particles_4_10', 'manual_clean', 'sensor_model',
-      'sensor_status'
+      'particles_25_4', 'particles_4_10', 'auto_clean_interval', 'manual_clean',
+      'sensor_model', 'sensor_status'
     ],
   };
 
@@ -183,11 +183,14 @@ test(
           }
         }
 
-        for (const property of definition.toZigbee[0].key) {
-          await definition.toZigbee[0].convertGet(null, property, {device});
+        for (const converter of definition.toZigbee.filter(
+                 (entry) => entry.convertGet)) {
+          for (const property of converter.key) {
+            await converter.convertGet(null, property, {device});
+          }
         }
 
-        assert.equal(reads.length, universal ? definition.exposes.length + 11
+        assert.equal(reads.length, universal ? definition.exposes.length + 12
                                              : definition.exposes.length * 2);
       }
     });
@@ -248,6 +251,44 @@ test(
       assert.equal(report({sensorState : 0}).sensor_model, null);
       assert.equal(report({sensorState : 3}).sensor_model, null);
     });
+
+test('automatic cleaning accepts whole days and reads back the device setting',
+     async () => {
+       const definition =
+           definitions.find((entry) => entry.model === 'SEN6x-Router');
+       const control = definition.toZigbee.find(
+           (entry) =>
+               entry.key.includes('auto_clean_interval') && entry.convertSet);
+       const writes = [];
+       const reads = [];
+       const device = {
+         getEndpoint : () => ({
+           write : async (...args) => writes.push(args),
+           read : async (...args) => reads.push(args),
+         })
+       };
+       const set = (value) =>
+           control.convertSet(null, 'auto_clean_interval', value, {device});
+
+       for (const invalid of [-1, 1.5, 255, '7', null]) {
+         await assert.rejects(set(invalid));
+       }
+
+       for (const days of [7, 0]) {
+         await set(days);
+         assert.equal(receive(definition, 'sen6xSensor', {
+                        cleanInterval : days
+                      }).auto_clean_interval,
+                      days);
+       }
+
+       assert.deepEqual(writes, [
+         [ 'sen6xSensor', {cleanInterval : 7} ],
+         [ 'sen6xSensor', {cleanInterval : 0} ]
+       ]);
+       assert.deepEqual(reads,
+                        Array(2).fill([ 'sen6xSensor', [ 'cleanInterval' ] ]));
+     });
 
 test(
     'fan cleaning writes a single trigger only for a ready sensor',

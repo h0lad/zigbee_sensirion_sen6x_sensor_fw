@@ -9,13 +9,15 @@ static uint8_t s_fault;
 static int16_t s_temperature;
 static unsigned s_reports;
 static uint8_t s_clean;
+static uint8_t s_interval;
 
 ezb_zcl_attr_desc_t ezb_zcl_get_attr_desc(uint8_t endpoint, uint16_t cluster,
                                           uint8_t role, uint16_t attribute,
                                           uint16_t manufacturer) {
   assert(endpoint == 1 && cluster == 0xfc00 && role == EZB_ZCL_CLUSTER_SERVER);
-  assert(attribute == 3 && manufacturer == EZB_ZCL_STD_MANUF_CODE);
-  return &s_clean;
+  assert((attribute == 3 || attribute == 4) &&
+         manufacturer == EZB_ZCL_STD_MANUF_CODE);
+  return attribute == 3 ? &s_clean : &s_interval;
 }
 
 ezb_err_t ezb_zcl_attr_desc_get_value(ezb_zcl_attr_desc_t attr, void *value) {
@@ -65,10 +67,14 @@ ezb_zcl_report_attr_cmd_req(const ezb_zcl_report_attr_cmd_t *command) {
 }
 
 int main(void) {
-  assert(!zigbee_sensor_take_clean_request());
+  uint8_t days = 0;
+  s_interval = 7;
+  assert(!zigbee_sensor_poll_cleaning(&days) && days == 7);
+  s_interval = UINT8_MAX;
+  assert(!zigbee_sensor_poll_cleaning(&days) && days == 7);
   s_clean = 1;
-  assert(zigbee_sensor_take_clean_request());
-  assert(!zigbee_sensor_take_clean_request());
+  assert(zigbee_sensor_poll_cleaning(&days));
+  assert(!zigbee_sensor_poll_cleaning(&days));
 
   zigbee_measurement_t fields[] = {
       {.type = ZIGBEE_ANALOG, .endpoint = 9, .description = "Voltage"},

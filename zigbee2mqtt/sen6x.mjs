@@ -17,6 +17,7 @@ const sensorCluster = {
     sensorState : {name : 'sensorState', ID : 1, type : Zcl.DataType.ENUM8},
     deviceStatus :
         {name : 'deviceStatus', ID : 2, type : Zcl.DataType.BITMAP32},
+    cleanInterval : {name : 'cleanInterval', ID : 4, type : Zcl.DataType.UINT8},
     manualClean : {name : 'manualClean', ID : 3, type : Zcl.DataType.BOOLEAN},
     routerStatistics :
         {name : 'routerStatistics', ID : 0x10, type : Zcl.DataType.OCTET_STR},
@@ -299,8 +300,11 @@ const latchedSensorErrors = [
 ];
 
 function decodeStatus(
-    {sensorModel, sensorState, deviceStatus, routerStatistics}) {
+    {sensorModel, sensorState, deviceStatus, cleanInterval, routerStatistics}) {
   const result = decodeRouterStatistics(routerStatistics);
+  if (cleanInterval !== undefined) {
+    result.auto_clean_interval = normalize(cleanInterval, 1, 255);
+  }
 
   if (deviceStatus !== undefined) {
     const valid = Number.isInteger(deviceStatus) && deviceStatus >= 0 &&
@@ -385,6 +389,32 @@ function createDefinition(variant) {
       cluster : 'sen6xSensor',
       type : [ 'attributeReport', 'readResponse' ],
       convert : (model, message) => decodeStatus(message.data),
+    });
+
+    sensors.push(
+        e.numeric('auto_clean_interval', access.ALL)
+            .withCategory('config')
+            .withUnit('d')
+            .withValueMin(0)
+            .withValueMax(254)
+            .withValueStep(1)
+            .withDescription(
+                'Days of continuous measurement between fan cleaning cycles. Zero disables cleaning.'));
+    controls.push({
+      key : [ 'auto_clean_interval' ],
+      convertGet : async (entity, key, meta) => {
+        await meta.device.getEndpoint(1).read('sen6xSensor',
+                                              [ 'cleanInterval' ]);
+      },
+      convertSet : async (entity, key, value, meta) => {
+        if (!Number.isInteger(value) || value < 0 || value > 254) {
+          throw new Error('Cleaning interval must be 0–254 whole days');
+        }
+
+        const endpoint = meta.device.getEndpoint(1);
+        await endpoint.write('sen6xSensor', {cleanInterval : value});
+        await endpoint.read('sen6xSensor', [ 'cleanInterval' ]);
+      },
     });
 
     sensors.push(
@@ -503,9 +533,10 @@ function createDefinition(variant) {
           maximumReportInterval : 300
         });
         await endpoint.configureReporting('sen6xSensor', statusReporting);
-        await endpoint.read('sen6xSensor', [
-          'sensorModel', 'sensorState', 'deviceStatus', 'routerStatistics'
-        ]);
+        await endpoint.read(
+            'sen6xSensor',
+            [ 'sensorModel', 'sensorState', 'deviceStatus', 'cleanInterval' ]);
+        await endpoint.read('sen6xSensor', [ 'routerStatistics' ]);
       }
 
       for (const field of fields) {
