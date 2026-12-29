@@ -308,6 +308,69 @@ bool zigbee_router_poll_settings(uint8_t *interval_days) {
   return requested;
 }
 
+static esp_err_t execute_router_command_locked(router_command_t command,
+                                               uint16_t value,
+                                               router_reply_t *reply) {
+  esp_err_t err = ESP_OK;
+
+  switch (command) {
+  case ROUTER_DIAGNOSTICS:
+    reply->statistics = router_diagnostics_collect(
+        network_state(), s_commissioning_attempts, s_last_network_status);
+    reply->ota_phase = zigbee_ota_phase();
+    break;
+  case ROUTER_SETTINGS:
+  case ROUTER_SET_REPORT:
+  case ROUTER_SET_CLEANING:
+    if (command != ROUTER_SETTINGS &&
+        !zigbee_sensor_set_interval(command == ROUTER_SET_CLEANING, value)) {
+      err = ESP_FAIL;
+      break;
+    }
+
+    if (!zigbee_sensor_settings(&reply->report_seconds, &reply->clean_days)) {
+      err = ESP_FAIL;
+    }
+    break;
+  case ROUTER_CLEAN:
+    if (!zigbee_sensor_request_clean()) {
+      err = ESP_FAIL;
+    }
+    break;
+  case ROUTER_PUBLISH:
+    if (network_state() == ROUTER_NETWORK_ONLINE) {
+      xEventGroupSetBits(s_events, ROUTER_REFRESH);
+    } else {
+      err = ESP_ERR_INVALID_STATE;
+    }
+    break;
+  case ROUTER_PAIR:
+    if (network_state() == ROUTER_NETWORK_ONLINE || s_commissioning_active) {
+      err = ESP_ERR_INVALID_STATE;
+    } else {
+      router_retry_init(&s_retry);
+      schedule_commissioning();
+    }
+    break;
+  default:
+    err = ESP_ERR_INVALID_ARG;
+  }
+
+  return err;
+}
+
+esp_err_t zigbee_router_command(router_command_t command, uint16_t value,
+                                router_reply_t *reply) {
+  if (!controls_ready() || !esp_zigbee_lock_acquire(pdMS_TO_TICKS(250))) {
+    return ESP_ERR_INVALID_STATE;
+  }
+
+  esp_err_t result = execute_router_command_locked(command, value, reply);
+
+  esp_zigbee_lock_release();
+  return result;
+}
+
 void zigbee_router_pair(void) {
   if (!controls_ready() || !esp_zigbee_lock_acquire(portMAX_DELAY)) {
     return;

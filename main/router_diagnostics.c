@@ -28,8 +28,9 @@ void router_diagnostics_add_attributes(ezb_zcl_cluster_desc_t cluster) {
       EZB_ZCL_ATTR_ACCESS_READ | EZB_ZCL_ATTR_ACCESS_REPORTING, data));
 }
 
-void router_diagnostics_update(router_network_state_t state, uint32_t attempts,
-                               uint8_t last_status) {
+router_statistics_t router_diagnostics_collect(router_network_state_t state,
+                                               uint32_t attempts,
+                                               uint8_t last_status) {
   router_statistics_t statistics = {
       .network_state = state,
       .reset_reason = esp_reset_reason(),
@@ -75,6 +76,14 @@ void router_diagnostics_update(router_network_state_t state, uint32_t attempts,
       statistics.routes++;
     }
   }
+
+  return statistics;
+}
+
+void router_diagnostics_update(router_network_state_t state, uint32_t attempts,
+                               uint8_t last_status) {
+  router_statistics_t statistics =
+      router_diagnostics_collect(state, attempts, last_status);
 
   uint8_t data[ROUTER_STATISTICS_SIZE + 1];
   router_statistics_encode(&statistics, data);

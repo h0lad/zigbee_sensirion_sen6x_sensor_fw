@@ -42,6 +42,14 @@ static int64_t s_next_query = OTA_QUERY_RETRY_US;
 static int64_t s_last_progress;
 static uint8_t s_endpoint;
 
+const char *zigbee_ota_phase(void) {
+  static const char *const names[] = {
+      "idle",     "offered",  "downloading",
+      "verified", "approved", "restart_pending",
+  };
+  return s_boot_confirmed ? names[s_phase] : "validating";
+}
+
 static void discard_update(void) {
   if (s_handle != 0) {
     esp_ota_abort(s_handle);

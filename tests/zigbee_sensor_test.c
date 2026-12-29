@@ -46,7 +46,19 @@ ezb_zcl_status_t ezb_zcl_set_attr_value(uint8_t endpoint, uint16_t cluster,
                                         uint16_t manufacturer, void *value,
                                         bool check_access) {
   assert(role == EZB_ZCL_CLUSTER_SERVER &&
-         manufacturer == EZB_ZCL_STD_MANUF_CODE && !check_access);
+         manufacturer == EZB_ZCL_STD_MANUF_CODE);
+  if (check_access) {
+    assert(endpoint == 1 && cluster == 0xfc00);
+    if (attribute == 7) {
+      s_seconds = *(uint16_t *)value;
+    } else {
+      assert(attribute == 3 || attribute == 4);
+      *(uint8_t *)ezb_zcl_get_attr_desc(endpoint, cluster, role, attribute,
+                                        manufacturer) = *(uint8_t *)value;
+    }
+
+    return EZB_ZCL_STATUS_SUCCESS;
+  }
 
   if (cluster == 0x000c) {
     assert(endpoint == 9);
@@ -96,11 +108,20 @@ int main(void) {
   assert(zigbee_sensor_report_interval(30) == 30);
 
   uint8_t days = 0;
+  uint16_t seconds;
+  assert(!zigbee_sensor_settings(&seconds, &days));
+  assert(!zigbee_sensor_set_interval(false, 4));
+  assert(!zigbee_sensor_set_interval(true, 255));
+  assert(zigbee_sensor_set_interval(false, 120));
+  assert(zigbee_sensor_set_interval(true, 3));
+  assert(zigbee_sensor_settings(&seconds, &days) && seconds == 120 &&
+         days == 3);
   s_interval = 7;
   assert(!zigbee_sensor_poll_cleaning(&days) && days == 7);
   s_interval = UINT8_MAX;
   assert(!zigbee_sensor_poll_cleaning(&days) && days == 7);
-  s_clean = 1;
+
+  assert(zigbee_sensor_request_clean());
   assert(zigbee_sensor_poll_cleaning(&days));
   assert(!zigbee_sensor_poll_cleaning(&days));
 

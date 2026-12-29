@@ -164,10 +164,44 @@ static void add_status_cluster(ezb_af_ep_desc_t endpoint, uint16_t interval_s) {
   add_cluster(endpoint, status);
 }
 
+static ezb_zcl_attr_desc_t sensor_attribute(uint16_t id) {
+  return ezb_zcl_get_attr_desc(SENSOR_ENDPOINT, SENSOR_STATUS_CLUSTER,
+                               EZB_ZCL_CLUSTER_SERVER, id,
+                               EZB_ZCL_STD_MANUF_CODE);
+}
+
+static bool write_setting(uint16_t id, void *value) {
+  return ezb_zcl_set_attr_value(
+             SENSOR_ENDPOINT, SENSOR_STATUS_CLUSTER, EZB_ZCL_CLUSTER_SERVER, id,
+             EZB_ZCL_STD_MANUF_CODE, value, true) == EZB_ZCL_STATUS_SUCCESS;
+}
+
+bool zigbee_sensor_request_clean(void) {
+  uint8_t request = 1;
+  return write_setting(SENSOR_CLEAN_ATTRIBUTE, &request);
+}
+
+bool zigbee_sensor_set_interval(bool cleaning, uint16_t value) {
+  if (cleaning) {
+    uint8_t days = value;
+    return value < UINT8_MAX &&
+           write_setting(SENSOR_CLEAN_INTERVAL_ATTRIBUTE, &days);
+  }
+
+  return value >= 5 && value <= 3600 &&
+         write_setting(SENSOR_REPORT_INTERVAL_ATTRIBUTE, &value);
+}
+
+bool zigbee_sensor_settings(uint16_t *seconds, uint8_t *days) {
+  *seconds = zigbee_sensor_report_interval(0);
+  ezb_zcl_attr_desc_t attr = sensor_attribute(SENSOR_CLEAN_INTERVAL_ATTRIBUTE);
+  return *seconds && attr &&
+         ezb_zcl_attr_desc_get_value(attr, days) == EZB_ERR_NONE &&
+         *days != UINT8_MAX;
+}
+
 uint16_t zigbee_sensor_report_interval(uint16_t fallback) {
-  ezb_zcl_attr_desc_t attr = ezb_zcl_get_attr_desc(
-      SENSOR_ENDPOINT, SENSOR_STATUS_CLUSTER, EZB_ZCL_CLUSTER_SERVER,
-      SENSOR_REPORT_INTERVAL_ATTRIBUTE, EZB_ZCL_STD_MANUF_CODE);
+  ezb_zcl_attr_desc_t attr = sensor_attribute(SENSOR_REPORT_INTERVAL_ATTRIBUTE);
   uint16_t seconds;
   if (!attr || ezb_zcl_attr_desc_get_value(attr, &seconds) != EZB_ERR_NONE ||
       seconds < 5 || seconds > 3600) {
@@ -178,9 +212,8 @@ uint16_t zigbee_sensor_report_interval(uint16_t fallback) {
 }
 
 bool zigbee_sensor_poll_cleaning(uint8_t *interval_days) {
-  ezb_zcl_attr_desc_t interval = ezb_zcl_get_attr_desc(
-      SENSOR_ENDPOINT, SENSOR_STATUS_CLUSTER, EZB_ZCL_CLUSTER_SERVER,
-      SENSOR_CLEAN_INTERVAL_ATTRIBUTE, EZB_ZCL_STD_MANUF_CODE);
+  ezb_zcl_attr_desc_t interval =
+      sensor_attribute(SENSOR_CLEAN_INTERVAL_ATTRIBUTE);
   uint8_t days;
   if (interval &&
       ezb_zcl_attr_desc_get_value(interval, &days) == EZB_ERR_NONE &&
@@ -188,9 +221,7 @@ bool zigbee_sensor_poll_cleaning(uint8_t *interval_days) {
     *interval_days = days;
   }
 
-  ezb_zcl_attr_desc_t attr = ezb_zcl_get_attr_desc(
-      SENSOR_ENDPOINT, SENSOR_STATUS_CLUSTER, EZB_ZCL_CLUSTER_SERVER,
-      SENSOR_CLEAN_ATTRIBUTE, EZB_ZCL_STD_MANUF_CODE);
+  ezb_zcl_attr_desc_t attr = sensor_attribute(SENSOR_CLEAN_ATTRIBUTE);
   uint8_t requested = 0;
   if (!attr || ezb_zcl_attr_desc_get_value(attr, &requested) != EZB_ERR_NONE ||
       requested != 1) {
