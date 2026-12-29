@@ -100,7 +100,7 @@ static void sensor_task(void *arg) {
 
   TickType_t wake = xTaskGetTickCount();
   while (true) {
-    TickType_t period = pdMS_TO_TICKS(zigbee_router_adaptive() ? 1000 : 2000);
+    TickType_t period = pdMS_TO_TICKS(1000);
     if (xTaskDelayUntil(&wake, period) == pdFALSE) {
       wake = xTaskGetTickCount();
     }

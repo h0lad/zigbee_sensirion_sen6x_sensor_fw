@@ -123,9 +123,18 @@ static bool valid_value(sen6x_value_t field, float value) {
   }
 }
 
+report_mode_t reporting_mode(const report_config_t *config,
+                             uint32_t elapsed_s) {
+  if (!config->adaptive) {
+    return REPORT_CYCLIC;
+  }
+  return elapsed_s < config->learning_minutes * 60u ? REPORT_ADAPTIVE_LEARNING
+                                                    : REPORT_ADAPTIVE;
+}
+
 float reporting_update(report_channel_t *c, sen6x_value_t field,
-                       const report_config_t *config, uint32_t now_s,
-                       float value, bool force, bool *send) {
+                       const report_config_t *config, report_mode_t mode,
+                       uint32_t now_s, float value, bool force, bool *send) {
   *send = false;
   if (field < REPORT_FIRST || field >= SEN6X_VALUE_COUNT ||
       config->learning_minutes < 5 ||
@@ -177,23 +186,26 @@ float reporting_update(report_channel_t *c, sen6x_value_t field,
   }
 
   uint32_t age = now_s - s->sent_s;
+  if (mode != REPORT_ADAPTIVE) {
+    *send = retry && age >= config->minimum_s;
+    return value;
+  }
   if (age >= config->maximum_s) {
     *send = retry;
-    return config->adaptive && isfinite(c->previous) ? c->previous : value;
+    return isfinite(c->previous) ? c->previous : value;
   }
 
   float delta = s->current - reference;
   float magnitude = fabsf(delta);
-  bool urgent = config->adaptive && magnitude >= 3 * s->threshold;
-  bool single_count = config->adaptive && field >= SEN6X_PARTICLES_03_05 &&
-                      magnitude <= 0.10001f;
+  bool urgent = magnitude >= 3 * s->threshold;
+  bool single_count = field >= SEN6X_PARTICLES_03_05 && magnitude <= 0.10001f;
   int required = single_count ? 6 : 3;
 
-  if (!config->adaptive || complete) {
+  if (complete) {
     int direction = delta > 0 ? 1 : -1;
     if (magnitude + 0.00001f < s->threshold) {
       c->confirmations = 0;
-    } else if (!config->adaptive || urgent) {
+    } else if (urgent) {
       c->confirmations = required * direction;
     } else {
       c->confirmations =

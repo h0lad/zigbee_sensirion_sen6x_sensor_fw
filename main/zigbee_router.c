@@ -28,6 +28,7 @@ static const char *TAG = "zigbee_router";
 static const zigbee_sensor_profile_t *s_profile;
 static report_config_t s_config;
 static report_channel_t s_channels[REPORT_COUNT];
+static uint32_t s_learning_started_s;
 
 static EventGroupHandle_t s_events;
 static router_retry_t s_retry;
@@ -37,6 +38,11 @@ static bool s_network_lost;
 static int64_t s_attempt_started;
 static uint32_t s_commissioning_attempts;
 static uint8_t s_last_network_status = UINT8_MAX;
+
+static void reset_reporting(void) {
+  memset(s_channels, 0, sizeof(s_channels));
+  s_learning_started_s = 0;
+}
 
 static bool initialized(void) {
   return (xEventGroupGetBits(s_events) & ROUTER_READY) != 0;
@@ -299,7 +305,7 @@ bool zigbee_router_poll_settings(uint8_t *interval_days) {
   if (zigbee_sensor_reporting(&next)) {
     if (next.adaptive != s_config.adaptive ||
         next.learning_minutes != s_config.learning_minutes) {
-      memset(s_channels, 0, sizeof(s_channels));
+      reset_reporting();
     }
     s_config = next;
   }
@@ -436,8 +442,6 @@ void zigbee_router_reset(void) {
   esp_zigbee_factory_reset();
 }
 
-bool zigbee_router_adaptive(void) { return s_config.adaptive; }
-
 void zigbee_router_reporting(report_stats_t stats[REPORT_COUNT]) {
   for (unsigned i = 0; i < REPORT_COUNT; i++) {
     stats[i] = s_channels[i].stats;
@@ -470,7 +474,7 @@ void zigbee_router_publish(const sen6x_reading_t *reading, bool fresh) {
                         reading->device_status != last_status ||
                         particles != last_particle_status;
   if (replaced) {
-    memset(s_channels, 0, sizeof(s_channels));
+    reset_reporting();
   }
 
   bool refresh = xEventGroupGetBits(s_events) & ROUTER_REFRESH;
@@ -481,6 +485,11 @@ void zigbee_router_publish(const sen6x_reading_t *reading, bool fresh) {
   }
 
   uint32_t now = esp_timer_get_time() / 1000000;
+  if (fresh && !s_learning_started_s) {
+    s_learning_started_s = now;
+  }
+  report_mode_t mode = reporting_mode(
+      &s_config, s_learning_started_s ? now - s_learning_started_s : 0);
   const float *values = &reading->sample.values[REPORT_FIRST];
   bool send[REPORT_COUNT];
   float output[REPORT_COUNT];
@@ -491,7 +500,7 @@ void zigbee_router_publish(const sen6x_reading_t *reading, bool fresh) {
         output[i] = values[i];
       } else {
         output[i] = reporting_update(
-            &s_channels[i], REPORT_FIRST + i, &s_config, now, values[i],
+            &s_channels[i], REPORT_FIRST + i, &s_config, mode, now, values[i],
             refresh || replaced || state_changed, &send[i]);
       }
     }

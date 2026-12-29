@@ -28,16 +28,16 @@ static void test_boundaries(void) {
     for (unsigned j = 0; j < sizeof(invalid) / sizeof(invalid[0]); j++) {
       unsigned t = j * 4;
       float valid = j % 2 ? high : low;
-      assert(reporting_update(&c, field, &adaptive, t, valid, false, &send) ==
-                 valid &&
+      assert(reporting_update(&c, field, &adaptive, REPORT_ADAPTIVE, t, valid,
+                              false, &send) == valid &&
              send);
       reporting_sent(&c, t, valid);
-      assert(isnan(reporting_update(&c, field, &adaptive, t + 1, invalid[j],
-                                    false, &send)) &&
+      assert(isnan(reporting_update(&c, field, &adaptive, REPORT_ADAPTIVE,
+                                    t + 1, invalid[j], false, &send)) &&
              send);
       reporting_sent(&c, t + 1, NAN);
-      assert(isnan(reporting_update(&c, field, &adaptive, t + 2, invalid[j],
-                                    false, &send)) &&
+      assert(isnan(reporting_update(&c, field, &adaptive, REPORT_ADAPTIVE,
+                                    t + 2, invalid[j], false, &send)) &&
              !send);
       assert(!c.count && !c.confirmations);
     }
@@ -52,16 +52,16 @@ static void test_corrupt_settings(void) {
       {true, 30, 3600, UINT16_MAX}};
   bool send;
   for (unsigned i = 0; i < sizeof(broken) / sizeof(broken[0]); i++) {
-    assert(isnan(reporting_update(&c, SEN6X_CO2, &broken[i], 100, 500, false,
-                                  &send)) &&
+    assert(isnan(reporting_update(&c, SEN6X_CO2, &broken[i], REPORT_ADAPTIVE,
+                                  100, 500, false, &send)) &&
            !send);
   }
-  assert(isnan(reporting_update(&c, SEN6X_VALUE_COUNT, &adaptive, 10, 20, false,
-                                &send)) &&
+  assert(isnan(reporting_update(&c, SEN6X_VALUE_COUNT, &adaptive,
+                                REPORT_ADAPTIVE, 10, 20, false, &send)) &&
          !send);
-  assert(
-      isnan(reporting_update(&c, SEN6X_PM1, &adaptive, 10, 20, false, &send)) &&
-      !send);
+  assert(isnan(reporting_update(&c, SEN6X_PM1, &adaptive, REPORT_ADAPTIVE, 10,
+                                20, false, &send)) &&
+         !send);
   assert(!c.count && !c.stats.sent);
 }
 
@@ -71,7 +71,8 @@ static void test_unreachable(void) {
   reporting_sent(&c, 0, 22);
   unsigned failures = 0;
   for (unsigned t = 3600; t < 3900; t++) {
-    reporting_update(&c, SEN6X_TEMPERATURE, &adaptive, t, 23, false, &send);
+    reporting_update(&c, SEN6X_TEMPERATURE, &adaptive, REPORT_ADAPTIVE, t, 23,
+                     false, &send);
     if (send) {
       reporting_failed(&c, t);
       failures++;
@@ -79,18 +80,18 @@ static void test_unreachable(void) {
     assert(c.stats.sent_s == 0 && c.stats.last == 22);
   }
   assert(failures == 14 && c.retry_s == 30);
-  float result =
-      reporting_update(&c, SEN6X_TEMPERATURE, &adaptive, 3900, 24, true, &send);
+  float result = reporting_update(&c, SEN6X_TEMPERATURE, &adaptive,
+                                  REPORT_ADAPTIVE, 3900, 24, true, &send);
   assert(send && result == 24);
   reporting_sent(&c, 3900, result);
   assert(!c.retry_s && !c.pending);
 
-  assert(isnan(reporting_update(&c, SEN6X_TEMPERATURE, &adaptive, 3901, NAN,
-                                false, &send)) &&
+  assert(isnan(reporting_update(&c, SEN6X_TEMPERATURE, &adaptive,
+                                REPORT_ADAPTIVE, 3901, NAN, false, &send)) &&
          send);
   reporting_failed(&c, 3901);
-  assert(reporting_update(&c, SEN6X_TEMPERATURE, &adaptive, 3902, 24, false,
-                          &send) == 24 &&
+  assert(reporting_update(&c, SEN6X_TEMPERATURE, &adaptive, REPORT_ADAPTIVE,
+                          3902, 24, false, &send) == 24 &&
          send);
 }
 
@@ -104,7 +105,8 @@ static void test_time_and_loss(void) {
       continue;
     }
     float value = t == 3600 ? 400 : 450;
-    reporting_update(&c, SEN6X_CO2, &adaptive, first + t, value, false, &send);
+    reporting_update(&c, SEN6X_CO2, &adaptive, REPORT_ADAPTIVE, first + t,
+                     value, false, &send);
     assert(send == (t == 3600));
   }
   assert(isnan(c.stats.noise));
@@ -112,8 +114,8 @@ static void test_time_and_loss(void) {
   memset(&c, 0, sizeof(c));
   for (unsigned t = 0; t <= 100; t++) {
     float value = t % 10 == 3 ? 40000 : 400;
-    float filtered =
-        reporting_update(&c, SEN6X_CO2, &adaptive, t, value, false, &send);
+    float filtered = reporting_update(&c, SEN6X_CO2, &adaptive, REPORT_ADAPTIVE,
+                                      t, value, false, &send);
     if (t == 0) {
       assert(send);
       reporting_sent(&c, t, filtered);
@@ -144,8 +146,9 @@ static void test_fault_stream(void) {
         value = NAN;
       }
       bool send;
-      float result = reporting_update(&c, field, &config, t, value,
-                                      state % 157 == 0, &send);
+      float result =
+          reporting_update(&c, field, &config, reporting_mode(&config, t), t,
+                           value, state % 157 == 0, &send);
       if (send && state % 7) {
         reporting_sent(&c, t, result);
       } else if (send) {

@@ -38,7 +38,7 @@ static const report_config_t modes[MODES] = {
     {true, 30, 1800, 120},
 };
 
-static const char *names[MODES] = {"fixed", "adaptive", "half_hour"};
+static const char *names[MODES] = {"cyclic", "adaptive", "half_hour"};
 
 typedef struct {
   report_channel_t channel;
@@ -109,15 +109,12 @@ static void simulate(sen6x_value_t field, FILE *trace) {
   for (unsigned t = 0; t <= DAY; t++) {
     float value = sample(field, t, &level, &noise);
     for (unsigned k = 0; k < MODES; k++) {
-      if (!modes[k].adaptive && t % 2) {
-        continue;
-      }
-
       run_t *run = &runs[k];
       report_channel_t *c = &run->channel;
       bool send;
       float result =
-          reporting_update(c, field, &modes[k], t, value, false, &send);
+          reporting_update(c, field, &modes[k], reporting_mode(&modes[k], t), t,
+                           value, false, &send);
       assert(isfinite(result) && isfinite(c->stats.threshold));
       unsigned age = t - c->stats.sent_s;
       assert(age <= modes[k].maximum_s);

@@ -8,7 +8,9 @@ static report_config_t config = {true, 30, 3600, 60};
 static bool poll(report_channel_t *c, sen6x_value_t field, unsigned t,
                  float value) {
   bool send;
-  float result = reporting_update(c, field, &config, t, value, false, &send);
+  float result =
+      reporting_update(c, field, &config, reporting_mode(&config, UINT32_MAX),
+                       t, value, false, &send);
   if (send) {
     reporting_sent(c, t, result);
   }
@@ -87,27 +89,51 @@ static void test_urgent_change(void) {
   assert(c.stats.last == 900);
 }
 
-static void test_retry_and_fixed(void) {
+static void test_retry_and_cyclic(void) {
   report_channel_t c = {0};
   bool send;
-  reporting_update(&c, SEN6X_CO2, &config, 0, 500, false, &send);
+  reporting_update(&c, SEN6X_CO2, &config, REPORT_ADAPTIVE, 0, 500, false,
+                   &send);
   assert(send && !c.stats.sent);
   assert(poll(&c, SEN6X_CO2, 1, 501));
-  reporting_update(&c, SEN6X_CO2, &config, 2, 502, true, &send);
+  reporting_update(&c, SEN6X_CO2, &config, REPORT_ADAPTIVE, 2, 502, true,
+                   &send);
   assert(send);
   assert(poll(&c, SEN6X_CO2, 3, 503));
 
   config.adaptive = false;
   assert(!poll(&c, SEN6X_CO2, 4, 600));
-  assert(!poll(&c, SEN6X_CO2, 34, 552));
-  assert(poll(&c, SEN6X_CO2, 35, 553));
+  assert(!poll(&c, SEN6X_CO2, 32, 503));
+  assert(poll(&c, SEN6X_CO2, 33, 503));
+  assert(!poll(&c, SEN6X_CO2, 34, 900));
+}
+
+static void test_reporting_modes(void) {
+  report_channel_t c = {0};
+  report_config_t cfg = {true, 5, 3600, 5};
+  for (unsigned t = 0; t <= 330; t++) {
+    report_mode_t mode = reporting_mode(&cfg, t);
+    assert(mode == (t < 300 ? REPORT_ADAPTIVE_LEARNING : REPORT_ADAPTIVE));
+    bool send;
+    float result = reporting_update(&c, SEN6X_TEMPERATURE, &cfg, mode, t, 20,
+                                    false, &send);
+    assert(send == (t < 300 && t % 5 == 0));
+    if (send) {
+      reporting_sent(&c, t, result);
+    }
+  }
+  assert(c.stats.noise == 0);
+  cfg.adaptive = false;
+  assert(reporting_mode(&cfg, 0) == REPORT_CYCLIC);
+  assert(reporting_mode(&cfg, UINT32_MAX) == REPORT_CYCLIC);
 }
 
 int main(void) {
+  test_reporting_modes();
   test_stable();
   test_changes();
   test_learning();
   test_sparse_particles();
   test_urgent_change();
-  test_retry_and_fixed();
+  test_retry_and_cyclic();
 }

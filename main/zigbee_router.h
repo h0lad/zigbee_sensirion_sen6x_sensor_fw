@@ -39,6 +39,5 @@ bool zigbee_router_poll_settings(uint8_t *interval_days);
 void zigbee_router_pair(void);
 void zigbee_router_reset(void);
 
-bool zigbee_router_adaptive(void);
 void zigbee_router_reporting(report_stats_t stats[REPORT_COUNT]);
 void zigbee_router_publish(const sen6x_reading_t *reading, bool fresh);
