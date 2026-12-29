@@ -67,6 +67,16 @@ static void test_learning(void) {
   assert(isnan(c.stats.noise));
 }
 
+static void test_sparse_particles(void) {
+  report_channel_t c = {0};
+  assert(poll(&c, SEN6X_PARTICLES_25_4, 0, 0));
+  for (unsigned t = 1; t < 180; t++) {
+    float count = t < 50 || t >= 120 ? 0.1f : 0;
+    assert(!poll(&c, SEN6X_PARTICLES_25_4, t, count));
+  }
+  assert(poll(&c, SEN6X_PARTICLES_25_4, 180, 0.1f));
+}
+
 static void test_urgent_change(void) {
   report_channel_t c = {0};
   assert(poll(&c, SEN6X_CO2, 0, 500));
@@ -97,6 +107,7 @@ int main(void) {
   test_stable();
   test_changes();
   test_learning();
+  test_sparse_particles();
   test_urgent_change();
   test_retry_and_fixed();
 }

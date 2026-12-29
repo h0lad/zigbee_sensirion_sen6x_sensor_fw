@@ -151,14 +151,19 @@ float reporting_update(report_channel_t *c, sen6x_value_t field,
     return config->adaptive && isfinite(c->previous) ? c->previous : value;
   }
 
+  float delta = s->current - reference;
+  float magnitude = fabsf(delta);
+  bool urgent = config->adaptive && magnitude >= 3 * s->threshold;
+  bool single_count = config->adaptive && field >= SEN6X_PARTICLES_03_05 &&
+                      magnitude <= 0.10001f;
+  int required = single_count ? 6 : 3;
+
   if (!config->adaptive || complete) {
-    float delta = s->current - reference;
-    float magnitude = fabsf(delta);
     int direction = delta > 0 ? 1 : -1;
     if (magnitude + 0.00001f < s->threshold) {
       c->confirmations = 0;
-    } else if (!config->adaptive || magnitude >= 3 * s->threshold) {
-      c->confirmations = 3 * direction;
+    } else if (!config->adaptive || urgent) {
+      c->confirmations = required * direction;
     } else {
       c->confirmations =
           direction *
@@ -166,9 +171,8 @@ float reporting_update(report_channel_t *c, sen6x_value_t field,
     }
   }
 
-  bool urgent =
-      config->adaptive && fabsf(s->current - reference) >= 3 * s->threshold;
-  *send = abs(c->confirmations) >= 3 && (urgent || age >= config->minimum_s);
+  *send =
+      abs(c->confirmations) >= required && (urgent || age >= config->minimum_s);
   return *send ? s->current : value;
 }
 
