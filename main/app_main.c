@@ -8,6 +8,7 @@
 #include "firmware_version.h"
 #include "pairing_button.h"
 #include "sen6x_monitor.h"
+#include "serial_console.h"
 #include "zigbee_ota.h"
 #include "zigbee_router.h"
 
@@ -121,6 +122,7 @@ static void sensor_task(void *arg) {
       last_state = reading->state;
     }
 
+    serial_console_update(&monitor, err);
     zigbee_router_publish(reading);
   }
 }
@@ -133,6 +135,7 @@ void app_main(void) {
 
   ESP_ERROR_CHECK(zigbee_router_start(&s_profile));
   ESP_ERROR_CHECK(pairing_button_start());
+  ESP_ERROR_CHECK(serial_console_start());
   ESP_ERROR_CHECK(
       xTaskCreate(sensor_task, "sen6x_sensor", 4096, NULL, 4, NULL) == pdPASS
           ? ESP_OK

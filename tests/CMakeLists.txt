@@ -53,3 +53,13 @@ add_test(NAME zigbee_sensor COMMAND zigbee_sensor_test)
 foreach(scenario success rejections abort confirm rollback timeout queries 1 2 3 4 5)
     add_test(NAME zigbee_ota_${scenario} COMMAND zigbee_ota_test ${scenario})
 endforeach()
+
+add_executable(serial_protocol_test serial_protocol_test.c ../main/serial_protocol.c
+               ../components/sen6x/sen6x_protocol.c ../components/sen6x/sen6x_monitor.c)
+target_include_directories(serial_protocol_test PRIVATE fakes ota_fakes ../main ../components/sen6x/include
+                           "${CMAKE_CURRENT_BINARY_DIR}")
+target_compile_features(serial_protocol_test PRIVATE c_std_11)
+target_compile_options(serial_protocol_test PRIVATE -Wall -Wextra -Werror -UNDEBUG -ffunction-sections)
+target_link_options(serial_protocol_test PRIVATE -Wl,--gc-sections)
+target_link_libraries(serial_protocol_test PRIVATE m)
+add_test(NAME serial_protocol COMMAND serial_protocol_test)
