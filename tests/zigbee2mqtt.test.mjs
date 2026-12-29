@@ -556,3 +556,63 @@ test(
       await assert.rejects(set('report_max_interval', 1800));
       await assert.rejects(set('report_learning_period', 60));
     });
+
+test('reporting setup distinguishes old firmware from a failed read',
+     async () => {
+       const definition = definitions.at(-1);
+       let failure = new Zcl.StatusError(Zcl.Status.UNSUPPORTED_ATTRIBUTE);
+       const reports = [];
+       const endpoint = {
+         bind : async () => {},
+         read : async (cluster, attributes) => {
+           if (attributes.includes('adaptiveReporting')) {
+             throw failure;
+           }
+           return {reportInterval : 60};
+         },
+         configureReporting : async (cluster, [ config ]) =>
+             reports.push({cluster, config}),
+       };
+       const device = {
+         getEndpoint : () => endpoint,
+         addCustomCluster : () => {},
+         save : async () => {}
+       };
+       await definition.configure(device, {});
+       assert.equal(reports.length, 12);
+       for (const {config} of reports.slice(1)) {
+         assert.equal(config.minimumReportInterval, 60);
+         assert.equal(config.maximumReportInterval, 300);
+       }
+
+       reports.length = 0;
+       failure = new Error('read timed out');
+       await assert.rejects(definition.configure(device, {}), /read timed out/);
+       assert.equal(reports.length, 0);
+     });
+
+test('reject corrupt reporting settings and failed writes', async () => {
+  const definition = definitions.at(-1);
+  const state = receive(definition, 'sen6xSensor', {
+    adaptiveReporting : 255,
+    reportLearningPeriod : 0,
+    reportMaxInterval : 65535
+  });
+  assert.equal(state.adaptive_reporting, null);
+  assert.equal(state.report_learning_period, null);
+  assert.equal(state.report_max_interval, null);
+
+  const device = {
+    getEndpoint : () => ({
+      read : async () => ({reportInterval : 30}),
+      write : async () => { throw new Error('device unavailable'); }
+    })
+  };
+  for (const [key, value] of [[ 'adaptive_reporting', true ],
+                              [ 'report_max_interval', 1800 ],
+                              [ 'report_learning_period', 60 ]]) {
+    const control = definition.toZigbee.find(item => item.key.includes(key));
+    await assert.rejects(control.convertSet(null, key, value, {device}),
+                         /device unavailable/);
+  }
+});
