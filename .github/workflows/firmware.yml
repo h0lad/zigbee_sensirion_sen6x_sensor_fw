@@ -50,7 +50,7 @@ jobs:
           command: idf.py build && idf.py merge-bin -o factory.bin
 
       - name: Package firmware and source
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.ref_type == 'tag'
         id: package
         env:
           RELEASE_TAG: ${{ github.ref_name }}
@@ -71,7 +71,7 @@ jobs:
           printf 'ESP-IDF: https://github.com/espressif/esp-idf/tree/v6.0\nESP-Zigbee-SDK: https://github.com/espressif/esp-zigbee-sdk/tree/%s\n' "$(git -C esp-zigbee-sdk rev-parse HEAD)" > "$artifact_dir/SOURCE.txt"
 
       - name: Upload firmware
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.ref_type == 'tag'
         uses: actions/upload-artifact@v6
         with:
           name: ${{ steps.package.outputs.firmware }}
@@ -80,7 +80,7 @@ jobs:
           retention-days: 30
 
   release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: build
     runs-on: ubuntu-24.04
     permissions:
