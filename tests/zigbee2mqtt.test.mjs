@@ -446,12 +446,23 @@ test(
           null);
     });
 
+test('reporting status follows the device during learning', () => {
+  const definition = definitions.at(-1);
+  const modes = [ 'CYCLIC', 'ADAPTIVE_LEARNING', 'ADAPTIVE' ];
+  assert.deepEqual(definition.exposes.find(e => e.property === 'reporting_status').values, modes);
+  for (const [reportingStatus, expected] of [...modes, null].entries()) {
+    assert.deepEqual(receive(definition, 'sen6xSensor', {reportingStatus}),
+                     {reporting_status : expected});
+  }
+});
+
 test(
     'firmware schedules measurement reports in either mode and verifies settings',
     async () => {
       const definition = definitions.at(-1);
       const settings = {
         adaptiveReporting : 0,
+        reportingStatus : 0,
         reportMaxInterval : 3600,
         reportLearningPeriod : 60,
         reportInterval : 30
@@ -483,6 +494,7 @@ test(
                                           65535));
         const status = reports.find(r => r.cluster === 'sen6xSensor');
         assert.ok(status.config.every(r => r.maximumReportInterval === 3600));
+        assert.ok(status.config.some(r => r.attribute === 'reportingStatus'));
         assert.ok(!status.config.some(r => r.attribute === 'routerStatistics'));
         assert.ok(!definition.exposes.some(e => e.property === 'network_state'));
       }

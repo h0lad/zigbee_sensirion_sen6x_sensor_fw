@@ -29,6 +29,7 @@ static const zigbee_sensor_profile_t *s_profile;
 static report_config_t s_config;
 static report_channel_t s_channels[REPORT_COUNT];
 static uint32_t s_learning_started_s;
+static report_mode_t s_mode = REPORT_ADAPTIVE_LEARNING;
 
 static EventGroupHandle_t s_events;
 static router_retry_t s_retry;
@@ -365,6 +366,7 @@ static esp_err_t execute_router_command_locked(router_command_t command,
     reply->statistics = router_diagnostics_collect(
         network_state(), s_commissioning_attempts, s_last_network_status);
     reply->ota_phase = zigbee_ota_phase();
+    reply->reporting_status = s_mode;
     break;
   case ROUTER_SETTINGS:
   case ROUTER_SET_REPORT:
@@ -513,6 +515,10 @@ void zigbee_router_publish(const sen6x_reading_t *reading, bool fresh) {
   bool online = network_state() == ROUTER_NETWORK_ONLINE;
   if (online && refresh) {
     xEventGroupClearBits(s_events, ROUTER_REFRESH);
+  }
+  if ((mode != s_mode || refresh) &&
+      zigbee_sensor_reporting_status(mode, online)) {
+    s_mode = mode;
   }
   if (identity_changed || refresh) {
     zigbee_sensor_identity(reading->identity.serial, reading->identity.firmware,

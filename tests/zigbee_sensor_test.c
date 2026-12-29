@@ -97,6 +97,8 @@ ezb_zcl_status_t ezb_zcl_set_attr_value(uint8_t endpoint, uint16_t cluster,
       assert(attribute == 0x006f);
       s_fault = *(uint8_t *)value;
     }
+  } else if (cluster == 0xfc00 && attribute == 11) {
+    assert(*(uint8_t *)value == REPORT_ADAPTIVE);
   } else if (cluster == 0xfc00 && attribute == 6) {
     assert(*(uint8_t *)value == 3);
   } else if (cluster == 0xfc00 && attribute == 5) {
@@ -257,6 +259,12 @@ int main(void) {
   assert(!zigbee_sensor_measurement(&fields[1], 20, true));
   s_fail = false;
 
+  unsigned before = s_reports;
+  assert(zigbee_sensor_reporting_status(REPORT_ADAPTIVE, true));
+  assert(s_reports == before + 1);
+  s_reject = 11;
+  assert(!zigbee_sensor_reporting_status(REPORT_ADAPTIVE, true));
+  s_reject = -1;
   test_configuration_failures();
   test_delivery_failures();
   test_wire_units();

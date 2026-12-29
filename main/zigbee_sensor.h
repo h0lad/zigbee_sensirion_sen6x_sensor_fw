@@ -35,6 +35,7 @@ bool zigbee_sensor_poll_cleaning(uint8_t *interval_days);
 
 void zigbee_sensor_register(const zigbee_sensor_profile_t *profile);
 
+bool zigbee_sensor_reporting_status(report_mode_t mode, bool report);
 void zigbee_sensor_identity(const char serial[32], uint16_t firmware,
                             bool report);
 void zigbee_sensor_status(uint8_t model, uint8_t state, uint32_t device_status,

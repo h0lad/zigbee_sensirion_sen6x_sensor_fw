@@ -8,6 +8,7 @@ const access = exposes.access;
 
 const sensorStates =
     [ 'absent', 'starting', 'ready', 'unsupported', 'error', 'cleaning' ];
+const reportingStates = [ 'CYCLIC', 'ADAPTIVE_LEARNING', 'ADAPTIVE' ];
 const particleStates = [
   'unavailable', 'partial', 'complete', 'fan_warning', 'fault_latched',
   'status_unknown'
@@ -41,6 +42,8 @@ const sensorCluster = {
     adaptiveReporting : writable('adaptiveReporting', 8, Zcl.DataType.BOOLEAN),
     reportMaxInterval : writable('reportMaxInterval', 9, Zcl.DataType.UINT16),
     reportLearningPeriod : writable('reportLearningPeriod', 10, Zcl.DataType.UINT16),
+    reportingStatus :
+        {name : 'reportingStatus', ID : 11, type : Zcl.DataType.ENUM8},
   },
   commands : {},
   commandsResponse : {},
@@ -179,7 +182,7 @@ const adaptiveSettings = [
   {
     key : 'adaptive_reporting',
     attribute : 'adaptiveReporting',
-    description : 'Learn measurement noise and report sustained changes'
+    description : 'Report periodically while learning, then report sustained changes'
   },
   {
     key : 'report_max_interval',
@@ -219,9 +222,13 @@ function decodeStatus({
   sensorIdentity,
   particleStatus,
   reportInterval,
+  reportingStatus,
   ...settings
 }) {
   const result = {};
+  if (reportingStatus !== undefined) {
+    result.reporting_status = reportingStates[reportingStatus] ?? null;
+  }
   if (reportInterval !== undefined) {
     result.report_interval =
         validInterval(reportInterval) ? reportInterval : null;
@@ -367,7 +374,7 @@ function createDefinition(variant) {
             .withValueMax(3600)
             .withValueStep(1)
             .withDescription(
-                'Minimum interval for routine measurement updates. Faults can report sooner.'));
+                'Cyclic and learning interval, then minimum interval for adaptive reports.'));
     controls.push({
       key : [ 'report_interval' ],
       convertGet : async (entity, key, meta) => {
@@ -484,6 +491,12 @@ function createDefinition(variant) {
       },
     });
 
+    sensors.push(e.enum('reporting_status', access.STATE_GET, reportingStates)
+                     .withCategory('diagnostic')
+                     .withDescription('Current measurement reporting mode'));
+    properties.set('reporting_status', {
+      endpoint : 1, cluster : 'sen6xSensor', attribute : 'reportingStatus'
+    });
     sensors.push(e.text('sensor_model', access.STATE_GET)
                      .withDescription('Detected sensor model'));
     sensors.push(
@@ -581,6 +594,22 @@ function createDefinition(variant) {
           minimumReportInterval : 0,
           maximumReportInterval : 3600
         });
+        if (managed) {
+          try {
+            const state = await endpoint.read('sen6xSensor', [ 'reportingStatus' ]);
+            if (state?.reportingStatus !== undefined) {
+              statusReporting.push({
+                attribute : 'reportingStatus',
+                minimumReportInterval : 0,
+                maximumReportInterval : 3600
+              });
+            }
+          } catch (error) {
+            if (error.code !== Zcl.Status.UNSUPPORTED_ATTRIBUTE) {
+              throw error;
+            }
+          }
+        }
         await endpoint.configureReporting('sen6xSensor', statusReporting);
 
         const settings = await endpoint.read('sen6xSensor', [

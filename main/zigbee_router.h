@@ -26,6 +26,7 @@ typedef enum {
 typedef struct {
   router_statistics_t statistics;
   const char *ota_phase;
+  report_mode_t reporting_status;
   report_config_t reporting;
   uint8_t clean_days;
 } router_reply_t;

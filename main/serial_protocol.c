@@ -122,6 +122,11 @@ static int sensor_json(char *out, size_t size,
 static int network_json(char *out, size_t size, const router_reply_t *reply) {
   static const char *const states[] = {"joining", "online", "recovering"};
 
+  static const char *const modes[] = {
+      [REPORT_CYCLIC] = "CYCLIC",
+      [REPORT_ADAPTIVE_LEARNING] = "ADAPTIVE_LEARNING",
+      [REPORT_ADAPTIVE] = "ADAPTIVE",
+  };
   const router_statistics_t *s = &reply->statistics;
   char channel[5] = "null", status[5] = "null";
   if (s->channel >= 11 && s->channel <= 26) {
@@ -134,7 +139,8 @@ static int network_json(char *out, size_t size, const router_reply_t *reply) {
 
   return snprintf(
       out, size,
-      "{\"ok\":true,\"network_state\":\"%s\",\"ota_phase\":\"%s\",\"zigbee_"
+      "{\"ok\":true,\"network_state\":\"%s\",\"ota_phase\":\"%s\","
+      "\"reporting_status\":\"%s\",\"zigbee_"
       "channel\":%s,\"tx_power\":%d,"
       "\"router_children\":%u,\"child_capacity\":%u,\"router_neighbors\":%u,"
       "\"router_routes\":%u,"
@@ -143,10 +149,11 @@ static int network_json(char *out, size_t size, const router_reply_t *reply) {
       ",\"tx_retries\":%" PRIu32 ",\"tx_failures\":%" PRIu32
       ",\"route_discoveries\":%" PRIu32 ",\"buffer_failures\":%" PRIu32
       ",\"commissioning_attempts\":%" PRIu32 ",\"last_network_status\":%s}",
-      states[s->network_state], reply->ota_phase, channel, s->tx_power,
-      s->children, s->child_capacity, s->neighbors, s->routes, s->uptime,
-      s->reset_reason, s->free_heap, s->minimum_free_heap, s->relayed_packets,
-      s->tx_retries, s->tx_failures, s->route_discoveries, s->buffer_failures,
+      states[s->network_state], reply->ota_phase,
+      modes[reply->reporting_status], channel, s->tx_power, s->children,
+      s->child_capacity, s->neighbors, s->routes, s->uptime, s->reset_reason,
+      s->free_heap, s->minimum_free_heap, s->relayed_packets, s->tx_retries,
+      s->tx_failures, s->route_discoveries, s->buffer_failures,
       s->commissioning_attempts, status);
 }
 

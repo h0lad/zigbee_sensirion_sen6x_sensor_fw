@@ -31,6 +31,7 @@ esp_err_t zigbee_router_command(router_command_t cmd, uint16_t value,
   reply->reporting = s_config;
   reply->clean_days = s_clean_days;
   reply->ota_phase = "idle";
+  reply->reporting_status = REPORT_ADAPTIVE_LEARNING;
   reply->statistics.network_state = 1;
   reply->statistics.channel = 20;
   reply->statistics.last_network_status = UINT8_MAX;
@@ -114,6 +115,8 @@ int main(int argc, char **argv) {
                 "\"report_interval\":60"));
   assert(strstr(request("clean", &sample), "\"queued\":true"));
   assert(strstr(request("pair", &sample), "\"ok\":false"));
+  assert(strstr(request("router", NULL),
+                "\"reporting_status\":\"ADAPTIVE_LEARNING\""));
   assert(strstr(request("router", NULL), "\"last_network_status\":null"));
   assert(strstr(request("read", &sample), "\"temperature\":-3.25"));
   assert(strstr(request("mass", &sample), "\"pm25\":13.5"));

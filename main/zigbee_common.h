@@ -18,6 +18,7 @@
 #define SENSOR_ADAPTIVE_ATTRIBUTE 8
 #define SENSOR_MAX_INTERVAL_ATTRIBUTE 9
 #define SENSOR_LEARNING_ATTRIBUTE 10
+#define SENSOR_REPORTING_STATUS_ATTRIBUTE 11
 
 static inline void check_zigbee(ezb_err_t error) {
   ESP_ERROR_CHECK(esp_zigbee_err_to_esp(error));

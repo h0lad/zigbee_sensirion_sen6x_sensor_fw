@@ -151,6 +151,11 @@ static void add_status_cluster(ezb_af_ep_desc_t endpoint, uint16_t interval_s) {
       EZB_ZCL_ATTR_ACCESS_READ_WRITE | EZB_ZCL_ATTR_ACCESS_PERSISTENT,
       &interval_s));
 
+  uint8_t mode = REPORT_ADAPTIVE_LEARNING;
+  check_zigbee(ezb_zcl_custom_cluster_desc_add_attr(
+      status, SENSOR_REPORTING_STATUS_ATTRIBUTE, EZB_ZCL_ATTR_TYPE_ENUM8,
+      access, &mode));
+
   uint8_t adaptive = 1;
   uint16_t maximum_s = 3600;
   uint16_t learning_minutes = 60;
@@ -371,6 +376,12 @@ static bool publish(uint8_t endpoint, uint16_t cluster, uint16_t attribute,
              endpoint, cluster, err);
   }
   return err == EZB_ERR_NONE;
+}
+
+bool zigbee_sensor_reporting_status(report_mode_t mode, bool report) {
+  uint8_t value = mode;
+  return publish(SENSOR_ENDPOINT, SENSOR_STATUS_CLUSTER,
+                 SENSOR_REPORTING_STATUS_ATTRIBUTE, &value, report);
 }
 
 void zigbee_sensor_identity(const char serial[32], uint16_t firmware,
