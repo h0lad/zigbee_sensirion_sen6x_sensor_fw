@@ -162,7 +162,7 @@ test(
                      universal ? 12 : definition.exposes.length);
         assert.equal(
             reports.reduce((count, report) => count + report.config.length, 0),
-            universal ? 16 : definition.exposes.length);
+            universal ? 17 : definition.exposes.length);
 
         for (const report of reports) {
           if (report.cluster === 'sen6xSensor') {
@@ -312,6 +312,21 @@ test(
       assert.equal(
           receive(definition, 'sen6xSensor', {sensorState : 5}).particles_03_05,
           null);
+    });
+
+test(
+    'particle status distinguishes missing data, live warnings and stored faults',
+    () => {
+      const report = (data) =>
+          receive(definitions.at(-1), 'sen6xSensor', data).particle_status;
+      assert.deepEqual([ 0, 1, 2, 3, 4, 5, 255 ].map(
+                           (particleStatus) => report({particleStatus})),
+                       [
+                         'unavailable', 'partial', 'complete', 'fan_warning',
+                         'fault_latched', 'status_unknown', null
+                       ]);
+      assert.equal(report({sensorState : 5, particleStatus : 2}),
+                   'unavailable');
     });
 
 test('module identity keeps serial and firmware separate from router firmware',

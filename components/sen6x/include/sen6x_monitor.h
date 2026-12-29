@@ -16,6 +16,15 @@ typedef enum {
   SEN6X_STATE_COUNT,
 } sen6x_state_t;
 
+typedef enum {
+  SEN6X_PARTICLES_UNAVAILABLE,
+  SEN6X_PARTICLES_PARTIAL,
+  SEN6X_PARTICLES_COMPLETE,
+  SEN6X_PARTICLES_FAN_WARNING,
+  SEN6X_PARTICLES_FAULT_LATCHED,
+  SEN6X_PARTICLES_STATUS_UNKNOWN,
+} sen6x_particle_status_t;
+
 typedef struct {
   sen6x_model_t model;
   sen6x_state_t state;
@@ -37,6 +46,7 @@ typedef struct {
   int64_t measurement_started_us;
 } sen6x_monitor_t;
 
+sen6x_particle_status_t sen6x_particle_status(const sen6x_reading_t *reading);
 void sen6x_monitor_init(sen6x_monitor_t *monitor);
 esp_err_t sen6x_monitor_poll(sen6x_monitor_t *monitor, sen6x_handle_t sensor,
                              int64_t now_us);

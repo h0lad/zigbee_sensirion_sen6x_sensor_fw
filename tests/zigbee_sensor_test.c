@@ -46,6 +46,8 @@ ezb_zcl_status_t ezb_zcl_set_attr_value(uint8_t endpoint, uint16_t cluster,
       assert(attribute == 0x006f);
       s_fault = *(uint8_t *)value;
     }
+  } else if (cluster == 0xfc00 && attribute == 6) {
+    assert(*(uint8_t *)value == 3);
   } else if (cluster == 0xfc00 && attribute == 5) {
     const uint8_t *data = value;
     assert(data[0] == 34 && data[1] == 2 && data[2] == 17);
@@ -89,15 +91,15 @@ int main(void) {
   };
   const zigbee_sensor_profile_t profile = {.measurements = fields, .count = 2};
   float values[] = {NAN, -5.25f};
-  zigbee_sensor_update(&profile, 1, 2, 0x00200810, values, false, true);
+  zigbee_sensor_update(&profile, 1, 2, 0x00200810, 3, values, false, true);
   assert(s_temperature == -525 && isnan(s_analog) && s_fault && !s_reports);
-  zigbee_sensor_update(&profile, 1, 2, 0x00200810, values, true, true);
-  assert(s_reports == 5);
+  zigbee_sensor_update(&profile, 1, 2, 0x00200810, 3, values, true, true);
+  assert(s_reports == 6);
 
   values[0] = 3.25f;
-  zigbee_sensor_update(&profile, 1, 2, 0x00200810, values, true, false);
-  assert(s_analog == 3.25f && !s_fault && s_reports == 6);
-  zigbee_sensor_update(&profile, 1, 2, 0x00200810, values, true, false);
-  assert(s_reports == 6);
+  zigbee_sensor_update(&profile, 1, 2, 0x00200810, 3, values, true, false);
+  assert(s_analog == 3.25f && !s_fault && s_reports == 7);
+  zigbee_sensor_update(&profile, 1, 2, 0x00200810, 3, values, true, false);
+  assert(s_reports == 7);
   return 0;
 }

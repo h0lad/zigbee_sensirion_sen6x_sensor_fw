@@ -115,6 +115,7 @@ static void add_status_cluster(ezb_af_ep_desc_t endpoint) {
   uint32_t device_status = UINT32_MAX;
   uint8_t identity[SENSOR_IDENTITY_SIZE + 1] = {SENSOR_IDENTITY_SIZE, 0xff,
                                                 0xff};
+  uint8_t particle_status = 0;
 
   uint8_t clean = 0;
   uint8_t interval_days = 0;
@@ -142,6 +143,9 @@ static void add_status_cluster(ezb_af_ep_desc_t endpoint) {
   check_zigbee(ezb_zcl_custom_cluster_desc_add_attr(
       status, SENSOR_IDENTITY_ATTRIBUTE, EZB_ZCL_ATTR_TYPE_OCTSTR, access,
       identity));
+  check_zigbee(ezb_zcl_custom_cluster_desc_add_attr(
+      status, SENSOR_PARTICLE_STATUS_ATTRIBUTE, EZB_ZCL_ATTR_TYPE_ENUM8, access,
+      &particle_status));
 
   if (ezb_zcl_cluster_get_attr_desc(status,
                                     EZB_ZCL_ATTR_GLOBAL_CLUSTER_REVISION_ID,
@@ -280,7 +284,11 @@ void zigbee_sensor_identity(const char serial[32], uint16_t firmware,
 
 void zigbee_sensor_update(const zigbee_sensor_profile_t *profile, uint8_t model,
                           uint8_t state, uint32_t device_status,
-                          const float *values, bool online, bool refresh) {
+                          uint8_t particle_status, const float *values,
+                          bool online, bool refresh) {
+  publish(SENSOR_ENDPOINT, SENSOR_STATUS_CLUSTER,
+          SENSOR_PARTICLE_STATUS_ATTRIBUTE, &particle_status,
+          online && refresh);
   publish(SENSOR_ENDPOINT, SENSOR_STATUS_CLUSTER,
           SENSOR_DEVICE_STATUS_ATTRIBUTE, &device_status, online && refresh);
   publish(SENSOR_ENDPOINT, SENSOR_STATUS_CLUSTER, SENSOR_MODEL_ATTRIBUTE,

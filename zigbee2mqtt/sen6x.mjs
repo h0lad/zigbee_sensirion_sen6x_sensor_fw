@@ -8,6 +8,10 @@ const access = exposes.access;
 
 const sensorStates =
     [ 'absent', 'starting', 'ready', 'unsupported', 'error', 'cleaning' ];
+const particleStates = [
+  'unavailable', 'partial', 'complete', 'fan_warning', 'fault_latched',
+  'status_unknown'
+];
 
 const sensorCluster = {
   name : 'sen6xSensor',
@@ -21,6 +25,8 @@ const sensorCluster = {
     manualClean : {name : 'manualClean', ID : 3, type : Zcl.DataType.BOOLEAN},
     sensorIdentity :
         {name : 'sensorIdentity', ID : 5, type : Zcl.DataType.OCTET_STR},
+    particleStatus :
+        {name : 'particleStatus', ID : 6, type : Zcl.DataType.ENUM8},
     routerStatistics :
         {name : 'routerStatistics', ID : 0x10, type : Zcl.DataType.OCTET_STR},
   },
@@ -307,6 +313,7 @@ function decodeStatus({
   deviceStatus,
   cleanInterval,
   sensorIdentity,
+  particleStatus,
   routerStatistics
 }) {
   const result = decodeRouterStatistics(routerStatistics);
@@ -355,6 +362,11 @@ function decodeStatus({
 
   const unavailable =
       sensorState !== undefined && result.sensor_status !== 'ready';
+  if (unavailable || particleStatus !== undefined) {
+    result.particle_status =
+        unavailable ? 'unavailable' : (particleStates[particleStatus] ?? null);
+  }
+
   if (deviceStatus === undefined &&
       [ 'absent', 'unsupported', 'starting', 'cleaning' ].includes(
           result.sensor_status)) {
@@ -484,6 +496,15 @@ function createDefinition(variant) {
     }
 
     sensors.push(
+        e.enum('particle_status', access.STATE_GET, particleStates)
+            .withCategory('diagnostic')
+            .withDescription(
+                'Particle band availability and SEN6x fan or PM warnings'));
+    properties.set(
+        'particle_status',
+        {endpoint : 1, cluster : 'sen6xSensor', attribute : 'particleStatus'});
+
+    sensors.push(
         e.binary('fan_speed_warning', access.STATE_GET, true, false)
             .withCategory('diagnostic')
             .withDescription(
@@ -557,13 +578,13 @@ function createDefinition(variant) {
         device.addCustomCluster('sen6xSensor', sensorCluster);
         await reporting.bind(endpoint, coordinatorEndpoint, [ 'sen6xSensor' ]);
 
-        const statusReporting =
-            [ 'sensorModel', 'sensorState', 'deviceStatus' ].map(
-                (attribute) => ({
-                  attribute,
-                  minimumReportInterval : 0,
-                  maximumReportInterval : 60,
-                }));
+        const statusReporting = [
+          'sensorModel', 'sensorState', 'deviceStatus', 'particleStatus'
+        ].map((attribute) => ({
+                attribute,
+                minimumReportInterval : 0,
+                maximumReportInterval : 60,
+              }));
         statusReporting.push({
           attribute : 'sensorIdentity',
           minimumReportInterval : 0,
@@ -575,9 +596,10 @@ function createDefinition(variant) {
           maximumReportInterval : 300
         });
         await endpoint.configureReporting('sen6xSensor', statusReporting);
-        await endpoint.read(
-            'sen6xSensor',
-            [ 'sensorModel', 'sensorState', 'deviceStatus', 'cleanInterval' ]);
+        await endpoint.read('sen6xSensor', [
+          'sensorModel', 'sensorState', 'deviceStatus', 'particleStatus',
+          'cleanInterval'
+        ]);
         await endpoint.read('sen6xSensor', [ 'sensorIdentity' ]);
         await endpoint.read('sen6xSensor', [ 'routerStatistics' ]);
       }

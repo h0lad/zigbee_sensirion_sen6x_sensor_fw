@@ -1,11 +1,54 @@
-#include "sen6x_monitor.h"
+#include <math.h>
+
 #include "esp_timer.h"
+#include "sen6x_monitor.h"
 
 #define SEN6X_SAMPLE_TIMEOUT_US 10000000
 #define SEN6X_CO2_CONDITIONING_US 24000000
 #define SEN6X_FAN_CLEANING_US 10000000
 #define MICROSECONDS_PER_DAY 86400000000LL
 #define SEN6X_IDENTITY_REFRESH_US 60000000
+
+#define SEN6X_FAN_SPEED_WARNING (1u << 21)
+#define SEN6X_LATCHED_PM_FAULT (1u << 11)
+#define SEN6X_LATCHED_FAN_FAULT (1u << 4)
+
+sen6x_particle_status_t sen6x_particle_status(const sen6x_reading_t *reading) {
+  if (reading->state != SEN6X_STATE_READY) {
+    return SEN6X_PARTICLES_UNAVAILABLE;
+  }
+
+  unsigned available = 0;
+
+  for (unsigned i = SEN6X_PARTICLES_03_05; i <= SEN6X_PARTICLES_4_10; i++) {
+    if (isfinite(reading->sample.values[i])) {
+      available++;
+    }
+  }
+
+  if (!available) {
+    return SEN6X_PARTICLES_UNAVAILABLE;
+  }
+
+  if (available < SEN6X_PARTICLE_BAND_COUNT) {
+    return SEN6X_PARTICLES_PARTIAL;
+  }
+
+  if (reading->device_status == SEN6X_STATUS_UNAVAILABLE) {
+    return SEN6X_PARTICLES_STATUS_UNKNOWN;
+  }
+
+  if (reading->device_status & SEN6X_FAN_SPEED_WARNING) {
+    return SEN6X_PARTICLES_FAN_WARNING;
+  }
+
+  if (reading->device_status &
+      (SEN6X_LATCHED_PM_FAULT | SEN6X_LATCHED_FAN_FAULT)) {
+    return SEN6X_PARTICLES_FAULT_LATCHED;
+  }
+
+  return SEN6X_PARTICLES_COMPLETE;
+}
 
 void sen6x_monitor_init(sen6x_monitor_t *monitor) {
   *monitor = (sen6x_monitor_t){

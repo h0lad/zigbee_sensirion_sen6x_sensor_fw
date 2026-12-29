@@ -390,6 +390,27 @@ static void test_scheduled_cleaning(sen6x_handle_t sensor) {
   assert(s_cleans == cleans + 1);
 }
 
+static void test_particle_status(void) {
+  sen6x_reading_t reading = {.state = SEN6X_STATE_READY};
+  assert(sen6x_particle_status(&reading) == SEN6X_PARTICLES_COMPLETE);
+
+  reading.device_status = 1u << 7;
+  assert(sen6x_particle_status(&reading) == SEN6X_PARTICLES_COMPLETE);
+
+  reading.device_status = 1u << 11;
+  assert(sen6x_particle_status(&reading) == SEN6X_PARTICLES_FAULT_LATCHED);
+  reading.device_status |= 1u << 21;
+  assert(sen6x_particle_status(&reading) == SEN6X_PARTICLES_FAN_WARNING);
+
+  reading.device_status = SEN6X_STATUS_UNAVAILABLE;
+  assert(sen6x_particle_status(&reading) == SEN6X_PARTICLES_STATUS_UNKNOWN);
+
+  reading.sample.values[SEN6X_PARTICLES_05_1] = NAN;
+  assert(sen6x_particle_status(&reading) == SEN6X_PARTICLES_PARTIAL);
+  sen6x_sample_clear(&reading.sample);
+  assert(sen6x_particle_status(&reading) == SEN6X_PARTICLES_UNAVAILABLE);
+}
+
 int main(void) {
   const sen6x_config_t config = {.sda_gpio = 18, .scl_gpio = 20};
   sen6x_handle_t sensor;
@@ -473,6 +494,8 @@ int main(void) {
   assert(sen6x_detect(sensor, &model) == ESP_OK && model == SEN6X_MODEL_66);
   assert(sen6x_detect(NULL, &model) == ESP_ERR_INVALID_ARG);
   assert(sen6x_detect(sensor, NULL) == ESP_ERR_INVALID_ARG);
+
+  test_particle_status();
   test_sensor_changes(sensor);
   test_co2_conditioning(sensor);
   test_scheduled_cleaning(sensor);

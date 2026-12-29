@@ -336,6 +336,7 @@ void zigbee_router_reset(void) {
 void zigbee_router_publish(const sen6x_reading_t *reading) {
   static uint8_t last_model = UINT8_MAX;
   static uint8_t last_state = UINT8_MAX;
+  static uint8_t last_particle_status = UINT8_MAX;
   static uint32_t last_status = UINT32_MAX;
   static int64_t next_update;
 
@@ -351,8 +352,10 @@ void zigbee_router_publish(const sen6x_reading_t *reading) {
   bool changed = model != last_model || state != last_state;
 
   int64_t now = esp_timer_get_time();
+  uint8_t particle_status = sen6x_particle_status(reading);
 
-  if (!changed && device_status == last_status && now < next_update &&
+  if (!changed && device_status == last_status &&
+      particle_status == last_particle_status && now < next_update &&
       !(xEventGroupGetBits(s_events) & ROUTER_REFRESH)) {
     return;
   }
@@ -367,9 +370,11 @@ void zigbee_router_publish(const sen6x_reading_t *reading) {
 
   zigbee_sensor_identity(reading->identity.serial, reading->identity.firmware,
                          online && (changed || refresh));
-  zigbee_sensor_update(s_profile, model, state, device_status,
+  zigbee_sensor_update(s_profile, model, state, device_status, particle_status,
                        &reading->sample.values[SEN6X_FIRST_ZIGBEE_VALUE],
                        online, changed || refresh);
+
+  last_particle_status = particle_status;
   last_status = device_status;
   last_model = model;
   last_state = state;
