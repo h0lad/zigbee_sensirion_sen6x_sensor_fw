@@ -46,6 +46,10 @@ ezb_zcl_status_t ezb_zcl_set_attr_value(uint8_t endpoint, uint16_t cluster,
       assert(attribute == 0x006f);
       s_fault = *(uint8_t *)value;
     }
+  } else if (cluster == 0xfc00 && attribute == 5) {
+    const uint8_t *data = value;
+    assert(data[0] == 34 && data[1] == 2 && data[2] == 17);
+    assert(data[3] == 'A' && data[4] == '9' && data[5] == 0 && data[34] == 0);
   } else if (cluster == 0x0402) {
     assert(endpoint == 1 && attribute == 0);
     s_temperature = *(int16_t *)value;
@@ -67,6 +71,9 @@ ezb_zcl_report_attr_cmd_req(const ezb_zcl_report_attr_cmd_t *command) {
 }
 
 int main(void) {
+  const char serial[32] = "A9";
+  zigbee_sensor_identity(serial, 0x0211, false);
+
   uint8_t days = 0;
   s_interval = 7;
   assert(!zigbee_sensor_poll_cleaning(&days) && days == 7);

@@ -19,6 +19,8 @@ const sensorCluster = {
         {name : 'deviceStatus', ID : 2, type : Zcl.DataType.BITMAP32},
     cleanInterval : {name : 'cleanInterval', ID : 4, type : Zcl.DataType.UINT8},
     manualClean : {name : 'manualClean', ID : 3, type : Zcl.DataType.BOOLEAN},
+    sensorIdentity :
+        {name : 'sensorIdentity', ID : 5, type : Zcl.DataType.OCTET_STR},
     routerStatistics :
         {name : 'routerStatistics', ID : 0x10, type : Zcl.DataType.OCTET_STR},
   },
@@ -299,8 +301,14 @@ const latchedSensorErrors = [
   [ 4, 'fan' ],
 ];
 
-function decodeStatus(
-    {sensorModel, sensorState, deviceStatus, cleanInterval, routerStatistics}) {
+function decodeStatus({
+  sensorModel,
+  sensorState,
+  deviceStatus,
+  cleanInterval,
+  sensorIdentity,
+  routerStatistics
+}) {
   const result = decodeRouterStatistics(routerStatistics);
   if (cleanInterval !== undefined) {
     result.auto_clean_interval = normalize(cleanInterval, 1, 255);
@@ -327,6 +335,22 @@ function decodeStatus(
     if ([ 'absent', 'unsupported' ].includes(result.sensor_status)) {
       result.sensor_model = null;
     }
+  }
+
+  if (sensorIdentity !== undefined ||
+      [ 'absent', 'unsupported' ].includes(result.sensor_status)) {
+    const data =
+        sensorIdentity instanceof Uint8Array || Array.isArray(sensorIdentity)
+            ? Buffer.from(sensorIdentity)
+            : null;
+    const valid = data?.length === 34 &&
+                  !['absent', 'unsupported'].includes(result.sensor_status);
+    const end = valid ? data.indexOf(0, 2) : -1;
+    const serial = end > 2 ? data.toString('latin1', 2, end) : '';
+    result.sensor_serial = /^[\x20-\x7e]+$/.test(serial) ? serial : null;
+    result.sensor_firmware = valid && data.readUInt16BE() !== 0xffff
+                                 ? `${data[0]}.${data[1]}`
+                                 : null;
   }
 
   const unavailable =
@@ -446,6 +470,19 @@ function createDefinition(variant) {
         'sensor_status',
         {endpoint : 1, cluster : 'sen6xSensor', attribute : 'sensorState'});
 
+    for (const [property, description] of [
+             [ 'sensor_serial', 'SEN6x serial number' ],
+             [ 'sensor_firmware', 'SEN6x firmware version' ]]) {
+      sensors.push(e.text(property, access.STATE_GET)
+                       .withCategory('diagnostic')
+                       .withDescription(description));
+      properties.set(property, {
+        endpoint : 1,
+        cluster : 'sen6xSensor',
+        attribute : 'sensorIdentity'
+      });
+    }
+
     sensors.push(
         e.binary('fan_speed_warning', access.STATE_GET, true, false)
             .withCategory('diagnostic')
@@ -528,6 +565,11 @@ function createDefinition(variant) {
                   maximumReportInterval : 60,
                 }));
         statusReporting.push({
+          attribute : 'sensorIdentity',
+          minimumReportInterval : 0,
+          maximumReportInterval : 3600
+        });
+        statusReporting.push({
           attribute : 'routerStatistics',
           minimumReportInterval : 30,
           maximumReportInterval : 300
@@ -536,6 +578,7 @@ function createDefinition(variant) {
         await endpoint.read(
             'sen6xSensor',
             [ 'sensorModel', 'sensorState', 'deviceStatus', 'cleanInterval' ]);
+        await endpoint.read('sen6xSensor', [ 'sensorIdentity' ]);
         await endpoint.read('sen6xSensor', [ 'routerStatistics' ]);
       }
 

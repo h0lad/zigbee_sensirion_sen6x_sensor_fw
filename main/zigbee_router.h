@@ -15,5 +15,4 @@ bool zigbee_router_poll_cleaning(uint8_t *interval_days);
 void zigbee_router_pair(void);
 void zigbee_router_reset(void);
 
-void zigbee_router_publish(uint8_t model, uint8_t state, uint32_t device_status,
-                           const float *values, size_t count);
+void zigbee_router_publish(const sen6x_reading_t *reading);

@@ -15,6 +15,7 @@
 #include "zigbee_ota.h"
 #include "zigbee_sensor.h"
 
+#define SENSOR_IDENTITY_SIZE 34
 #define SENSOR_DEVICE_ID 0x000c
 
 static const char *TAG = "zigbee_sensor";
@@ -112,6 +113,8 @@ static void add_status_cluster(ezb_af_ep_desc_t endpoint) {
   uint8_t sensor_model = UINT8_MAX;
   uint8_t sensor_state = 0;
   uint32_t device_status = UINT32_MAX;
+  uint8_t identity[SENSOR_IDENTITY_SIZE + 1] = {SENSOR_IDENTITY_SIZE, 0xff,
+                                                0xff};
 
   uint8_t clean = 0;
   uint8_t interval_days = 0;
@@ -135,6 +138,10 @@ static void add_status_cluster(ezb_af_ep_desc_t endpoint) {
       status, SENSOR_CLEAN_INTERVAL_ATTRIBUTE, EZB_ZCL_ATTR_TYPE_UINT8,
       EZB_ZCL_ATTR_ACCESS_READ_WRITE | EZB_ZCL_ATTR_ACCESS_PERSISTENT,
       &interval_days));
+
+  check_zigbee(ezb_zcl_custom_cluster_desc_add_attr(
+      status, SENSOR_IDENTITY_ATTRIBUTE, EZB_ZCL_ATTR_TYPE_OCTSTR, access,
+      identity));
 
   if (ezb_zcl_cluster_get_attr_desc(status,
                                     EZB_ZCL_ATTR_GLOBAL_CLUSTER_REVISION_ID,
@@ -260,6 +267,15 @@ static void publish(uint8_t endpoint, uint16_t cluster, uint16_t attribute,
     ESP_LOGD(TAG, "Report deferred for endpoint %u, cluster 0x%04x: 0x%x",
              endpoint, cluster, err);
   }
+}
+
+void zigbee_sensor_identity(const char serial[32], uint16_t firmware,
+                            bool report) {
+  uint8_t data[SENSOR_IDENTITY_SIZE + 1] = {SENSOR_IDENTITY_SIZE, firmware >> 8,
+                                            firmware & 0xff};
+  memcpy(data + 3, serial, strnlen(serial, 32));
+  publish(SENSOR_ENDPOINT, SENSOR_STATUS_CLUSTER, SENSOR_IDENTITY_ATTRIBUTE,
+          data, report);
 }
 
 void zigbee_sensor_update(const zigbee_sensor_profile_t *profile, uint8_t model,

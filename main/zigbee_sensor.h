@@ -29,6 +29,9 @@ typedef struct {
 bool zigbee_sensor_poll_cleaning(uint8_t *interval_days);
 
 void zigbee_sensor_register(const zigbee_sensor_profile_t *profile);
+
+void zigbee_sensor_identity(const char serial[32], uint16_t firmware,
+                            bool report);
 void zigbee_sensor_update(const zigbee_sensor_profile_t *profile, uint8_t model,
                           uint8_t state, uint32_t device_status,
                           const float *values, bool online, bool refresh);

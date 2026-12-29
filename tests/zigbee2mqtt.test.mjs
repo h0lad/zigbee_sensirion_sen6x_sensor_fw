@@ -162,7 +162,7 @@ test(
                      universal ? 12 : definition.exposes.length);
         assert.equal(
             reports.reduce((count, report) => count + report.config.length, 0),
-            universal ? 15 : definition.exposes.length);
+            universal ? 16 : definition.exposes.length);
 
         for (const report of reports) {
           if (report.cluster === 'sen6xSensor') {
@@ -190,7 +190,7 @@ test(
           }
         }
 
-        assert.equal(reads.length, universal ? definition.exposes.length + 12
+        assert.equal(reads.length, universal ? definition.exposes.length + 13
                                              : definition.exposes.length * 2);
       }
     });
@@ -313,6 +313,26 @@ test(
           receive(definition, 'sen6xSensor', {sensorState : 5}).particles_03_05,
           null);
     });
+
+test('module identity keeps serial and firmware separate from router firmware',
+     () => {
+       const definition = definitions.at(-1);
+       const data = Buffer.alloc(34);
+       data.writeUInt16BE(0x0211);
+       data.write('A12345', 2);
+       const identity = (sensorIdentity) =>
+           receive(definition, 'sen6xSensor', {sensorIdentity});
+       assert.deepEqual(identity(data),
+                        {sensor_serial : 'A12345', sensor_firmware : '2.17'});
+       data.writeUInt16BE(0xffff);
+       assert.deepEqual(identity([...data ]),
+                        {sensor_serial : 'A12345', sensor_firmware : null});
+       assert.deepEqual(identity(data.subarray(1)),
+                        {sensor_serial : null, sensor_firmware : null});
+       assert.equal(
+           receive(definition, 'sen6xSensor', {sensorState : 0}).sensor_serial,
+           null);
+     });
 
 test(
     'device diagnostics distinguish fan speed, latched faults and missing status',
