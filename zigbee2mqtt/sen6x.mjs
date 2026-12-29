@@ -29,6 +29,12 @@ const sensorCluster = {
         {name : 'particleStatus', ID : 6, type : Zcl.DataType.ENUM8},
     reportInterval :
         {name : 'reportInterval', ID : 7, type : Zcl.DataType.UINT16},
+    adaptiveReporting :
+        {name : 'adaptiveReporting', ID : 8, type : Zcl.DataType.BOOLEAN},
+    reportMaxInterval :
+        {name : 'reportMaxInterval', ID : 9, type : Zcl.DataType.UINT16},
+    reportLearningPeriod :
+        {name : 'reportLearningPeriod', ID : 10, type : Zcl.DataType.UINT16},
     routerStatistics :
         {name : 'routerStatistics', ID : 0x10, type : Zcl.DataType.OCTET_STR},
   },
@@ -313,6 +319,42 @@ function validInterval(value) {
   return Number.isInteger(value) && value >= 5 && value <= 3600;
 }
 
+const adaptiveSettings = [
+  {
+    key : 'adaptive_reporting',
+    attribute : 'adaptiveReporting',
+    description : 'Learn measurement noise and report sustained changes'
+  },
+  {
+    key : 'report_max_interval',
+    attribute : 'reportMaxInterval',
+    min : 300,
+    max : 3600,
+    unit : 's',
+    description : 'Maximum time between measurement reports'
+  },
+  {
+    key : 'report_learning_period',
+    attribute : 'reportLearningPeriod',
+    min : 5,
+    max : 120,
+    unit : 'min',
+    description : 'Rolling noise estimation window'
+  },
+];
+
+async function readReporting(endpoint) {
+  try {
+    const settings = await endpoint.read(
+        'sen6xSensor', adaptiveSettings.map(setting => setting.attribute));
+    return settings?.adaptiveReporting === undefined ? undefined : settings;
+  } catch (error) {
+    if (error.code !== Zcl.Status.UNSUPPORTED_ATTRIBUTE) {
+      throw error;
+    }
+  }
+}
+
 function decodeStatus({
   sensorModel,
   sensorState,
@@ -321,12 +363,24 @@ function decodeStatus({
   sensorIdentity,
   particleStatus,
   reportInterval,
-  routerStatistics
+  routerStatistics,
+  ...settings
 }) {
   const result = decodeRouterStatistics(routerStatistics);
   if (reportInterval !== undefined) {
     result.report_interval =
         validInterval(reportInterval) ? reportInterval : null;
+  }
+
+  for (const {key, attribute, min, max, unit} of adaptiveSettings) {
+    const value = settings[attribute];
+    if (value !== undefined) {
+      result[key] =
+          unit
+              ? (Number.isInteger(value) && value >= min && value <= max ? value
+                                                                         : null)
+              : ([ 0, 1, false, true ].includes(value) ? Boolean(value) : null);
+    }
   }
 
   if (cleanInterval !== undefined) {
@@ -414,12 +468,12 @@ function createDefinition(variant) {
   const sensors = fields.map(measurementExpose);
   const controls = [];
 
-  function configureMeasurement(target, field, seconds) {
+  function configureMeasurement(target, field, seconds, managed) {
     return target.configureReporting(
         field.cluster, [ {
           attribute : field.attribute,
-          minimumReportInterval : seconds,
-          maximumReportInterval : Math.max(300, seconds * 2),
+          minimumReportInterval : managed ? 0 : seconds,
+          maximumReportInterval : managed ? 0xffff : Math.max(300, seconds * 2),
           reportableChange : field.change,
         } ]);
   }
@@ -470,10 +524,18 @@ function createDefinition(variant) {
         }
 
         const endpoint = meta.device.getEndpoint(1);
+        const managed = await readReporting(endpoint);
+        if (managed && value > managed.reportMaxInterval) {
+          throw new Error('Minimum interval exceeds report_max_interval');
+        }
         await endpoint.write('sen6xSensor', {reportInterval : value});
         const actual = await endpoint.read('sen6xSensor', [ 'reportInterval' ]);
         if (actual.reportInterval !== value) {
           throw new Error('Device did not confirm the requested interval');
+        }
+
+        if (managed) {
+          return;
         }
 
         for (const field of fields) {
@@ -484,6 +546,44 @@ function createDefinition(variant) {
         }
       },
     });
+
+    for (const {key, attribute, min, max, unit, description} of
+             adaptiveSettings) {
+      const control = unit ? e.numeric(key, access.ALL)
+                                 .withUnit(unit)
+                                 .withValueMin(min)
+                                 .withValueMax(max)
+                                 .withValueStep(1)
+                           : e.binary(key, access.ALL, true, false);
+      sensors.push(control.withCategory('config').withDescription(description));
+      controls.push({
+        key : [ key ],
+        convertGet : async (entity, key, meta) => {
+          await meta.device.getEndpoint(1).read('sen6xSensor', [ attribute ]);
+        },
+        convertSet : async (entity, key, value, meta) => {
+          const endpoint = meta.device.getEndpoint(1);
+          if (unit ? !Number.isInteger(value) || value < min || value > max
+                   : typeof value !== 'boolean') {
+            throw new Error('Invalid ' + key);
+          }
+          if (key === 'report_max_interval') {
+            const current =
+                await endpoint.read('sen6xSensor', [ 'reportInterval' ]);
+            if (value < current.reportInterval) {
+              throw new Error('Maximum interval is below report_interval');
+            }
+          }
+
+          await endpoint.write('sen6xSensor', {[attribute] : Number(value)});
+          const actual = await endpoint.read('sen6xSensor', [ attribute ]);
+          if (decodeStatus(actual)[key] !== value) {
+            throw new Error('Device did not confirm ' + key);
+          }
+          return {state : {[key] : value}};
+        }
+      });
+    }
 
     sensors.push(
         e.numeric('auto_clean_interval', access.ALL)
@@ -632,17 +732,19 @@ function createDefinition(variant) {
     configure : async (device, coordinatorEndpoint) => {
       const endpoint = device.getEndpoint(1);
       let seconds = 30;
+      let managed;
 
       if (variant.universal) {
         device.addCustomCluster('sen6xSensor', sensorCluster);
         await reporting.bind(endpoint, coordinatorEndpoint, [ 'sen6xSensor' ]);
 
+        managed = await readReporting(endpoint);
         const statusReporting = [
           'sensorModel', 'sensorState', 'deviceStatus', 'particleStatus'
         ].map((attribute) => ({
                 attribute,
                 minimumReportInterval : 0,
-                maximumReportInterval : 60,
+                maximumReportInterval : managed ? 3600 : 60,
               }));
         statusReporting.push({
           attribute : 'sensorIdentity',
@@ -651,8 +753,8 @@ function createDefinition(variant) {
         });
         statusReporting.push({
           attribute : 'routerStatistics',
-          minimumReportInterval : 30,
-          maximumReportInterval : 300
+          minimumReportInterval : managed ? 1800 : 30,
+          maximumReportInterval : managed ? 3600 : 300
         });
         await endpoint.configureReporting('sen6xSensor', statusReporting);
 
@@ -677,7 +779,7 @@ function createDefinition(variant) {
         }
 
         await reporting.bind(target, coordinatorEndpoint, [ field.cluster ]);
-        await configureMeasurement(target, field, seconds);
+        await configureMeasurement(target, field, seconds, managed);
         await target.read(field.cluster, [ field.attribute ]);
       }
 

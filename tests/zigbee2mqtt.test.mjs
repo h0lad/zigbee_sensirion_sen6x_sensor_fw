@@ -48,6 +48,7 @@ test('all sensor variants expose their available measurements', () => {
       'temperature', 'humidity', 'co2', 'voc_index', 'nox_index',
       'formaldehyde', 'particles_03_05', 'particles_05_1', 'particles_1_25',
       'particles_25_4', 'particles_4_10', 'report_interval',
+      'adaptive_reporting', 'report_max_interval', 'report_learning_period',
       'auto_clean_interval', 'manual_clean', 'sensor_model', 'sensor_status'
     ],
   };
@@ -194,7 +195,7 @@ test(
           }
         }
 
-        assert.equal(reads.length, universal ? definition.exposes.length + 13
+        assert.equal(reads.length, universal ? definition.exposes.length + 14
                                              : definition.exposes.length * 2);
       }
     });
@@ -497,4 +498,61 @@ test(
       assert.equal(result.network_state, 'unknown');
       assert.equal(result.reset_reason, 'unknown');
       assert.equal(result.zigbee_channel, null);
+    });
+
+test(
+    'firmware schedules measurement reports in either mode and verifies settings',
+    async () => {
+      const definition = definitions.at(-1);
+      const settings = {
+        adaptiveReporting : 0,
+        reportMaxInterval : 3600,
+        reportLearningPeriod : 60,
+        reportInterval : 30
+      };
+      const reports = [];
+      const endpoint = {
+        read : async () => ({...settings}),
+        write : async (cluster, data) => Object.assign(settings, data),
+        bind : async () => {},
+        configureReporting : async (cluster, config) =>
+            reports.push({cluster, config}),
+      };
+      const device = {
+        getEndpoint : () => endpoint,
+        addCustomCluster : () => {},
+        save : async () => {}
+      };
+      const set = (key, value) =>
+          definition.toZigbee.find(item => item.key.includes(key))
+              .convertSet(null, key, value, {device});
+
+      for (const enabled of [false, true]) {
+        await set('adaptive_reporting', enabled);
+        reports.length = 0;
+        await definition.configure(device, {});
+        const measurements = reports.filter(r => r.cluster !== 'sen6xSensor');
+        assert.equal(measurements.length, 11);
+        assert.ok(measurements.every(r => r.config[0].maximumReportInterval ===
+                                          65535));
+        const status = reports.find(r => r.cluster === 'sen6xSensor');
+        assert.ok(status.config.every(r => r.maximumReportInterval === 3600));
+        assert.equal(status.config.at(-1).minimumReportInterval, 1800);
+      }
+
+      await set('report_learning_period', 120);
+      await set('report_max_interval', 1800);
+      await set('report_interval', 60);
+      assert.equal(reports.length, 12);
+      const state = receive(definition, 'sen6xSensor', settings);
+      assert.equal(state.adaptive_reporting, true);
+      assert.equal(state.report_max_interval, 1800);
+      assert.equal(state.report_learning_period, 120);
+      await assert.rejects(set('report_interval', 3600));
+      await assert.rejects(set('report_learning_period', 121));
+      await assert.rejects(set('adaptive_reporting', 'false'));
+      await assert.rejects(set('report_max_interval', 299));
+      endpoint.read = async () => ({reportInterval : 3600});
+      await assert.rejects(set('report_max_interval', 1800));
+      await assert.rejects(set('report_learning_period', 60));
     });
