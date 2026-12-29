@@ -5,12 +5,14 @@
 #define SEN6X_CO2_CONDITIONING_US 24000000
 #define SEN6X_FAN_CLEANING_US 10000000
 #define MICROSECONDS_PER_DAY 86400000000LL
+#define SEN6X_IDENTITY_REFRESH_US 60000000
 
 void sen6x_monitor_init(sen6x_monitor_t *monitor) {
   *monitor = (sen6x_monitor_t){
       .reading.model = SEN6X_MODEL_UNKNOWN,
       .reading.state = SEN6X_STATE_ABSENT,
       .reading.device_status = SEN6X_STATUS_UNAVAILABLE,
+      .reading.identity.firmware = SEN6X_FIRMWARE_UNKNOWN,
   };
   sen6x_sample_clear(&monitor->reading.sample);
 }
@@ -54,7 +56,15 @@ esp_err_t sen6x_monitor_poll(sen6x_monitor_t *monitor, sen6x_handle_t sensor,
   esp_err_t err = sen6x_detect(sensor, &model);
   if (err != ESP_OK) {
     monitor->reading.model = SEN6X_MODEL_UNKNOWN;
+    monitor->reading.identity =
+        (sen6x_identity_t){.firmware = SEN6X_FIRMWARE_UNKNOWN};
     return sensor_failed(monitor, err);
+  }
+
+  if (monitor->reading.model != model ||
+      now_us >= monitor->identity_refresh_us) {
+    sen6x_read_identity(sensor, &monitor->reading.identity);
+    monitor->identity_refresh_us = now_us + SEN6X_IDENTITY_REFRESH_US;
   }
 
   if (!monitor->measuring || monitor->reading.model != model) {

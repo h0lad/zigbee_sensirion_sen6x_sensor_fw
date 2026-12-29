@@ -20,6 +20,9 @@ typedef enum {
   SEN6X_COMMAND_NUMBER_CONCENTRATION = 0x0316,
   SEN6X_COMMAND_FAN_CLEANING = 0x5607,
   SEN6X_COMMAND_READ_STATUS_WITHOUT_CLEAR = 0xd206,
+
+  SEN6X_COMMAND_SERIAL = 0xd033,
+  SEN6X_COMMAND_VERSION = 0xd100,
   SEN6X_COMMAND_PRODUCT_NAME = 0xd014,
 } sen6x_command_t;
 
@@ -183,6 +186,40 @@ esp_err_t sen6x_start_fan_cleaning(sen6x_handle_t handle) {
 esp_err_t sen6x_start(sen6x_handle_t handle) {
   ESP_RETURN_ON_ERROR(stop_measurement(handle), TAG, "Stop failed");
   return send_command(handle, SEN6X_COMMAND_START, 50);
+}
+
+void sen6x_read_identity(sen6x_handle_t handle, sen6x_identity_t *identity) {
+  if (!identity) {
+    return;
+  }
+
+  *identity = (sen6x_identity_t){.firmware = SEN6X_FIRMWARE_UNKNOWN};
+  if (!handle || !sen6x_model_info(handle->model)) {
+    return;
+  }
+
+  uint16_t words[16];
+  if (read_words(handle, SEN6X_COMMAND_SERIAL, words, 16) == ESP_OK) {
+    for (size_t i = 0; i < sizeof(identity->serial); i++) {
+      uint8_t ch = i % 2 ? words[i / 2] & 0xff : words[i / 2] >> 8;
+      if (!ch) {
+        break;
+      }
+
+      if (ch < 0x20 || ch > 0x7e || i == sizeof(identity->serial) - 1) {
+        identity->serial[0] = 0;
+        break;
+      }
+
+      identity->serial[i] = ch;
+    }
+  }
+
+  uint16_t firmware_major_minor;
+  if (read_words(handle, SEN6X_COMMAND_VERSION, &firmware_major_minor, 1) ==
+      ESP_OK) {
+    identity->firmware = firmware_major_minor;
+  }
 }
 
 esp_err_t sen6x_read_status(sen6x_handle_t handle, uint32_t *status) {

@@ -21,6 +21,8 @@ static bool s_bus_stuck;
 static bool s_bad_measurement;
 static bool s_bad_counts;
 static bool s_bad_status;
+static bool s_bad_serial;
+static const char *s_serial = "A12345";
 static uint16_t s_counts[] = {301, 345, 353, 353, 354};
 
 static unsigned s_resets;
@@ -112,6 +114,14 @@ esp_err_t i2c_master_receive(i2c_master_dev_handle_t device, uint8_t *data,
     assert(size == 48);
 
     memcpy(response, s_product, strlen(s_product));
+  } else if (s_command == 0xd033) {
+    assert(size == 48);
+
+    memcpy(response, s_serial, strlen(s_serial));
+  } else if (s_command == 0xd100) {
+    assert(size == 3);
+    response[0] = 2;
+    response[1] = 17;
   } else if (s_command == 0x0202) {
     assert(size == 3);
     response[1] = s_ready;
@@ -150,7 +160,8 @@ esp_err_t i2c_master_receive(i2c_master_dev_handle_t device, uint8_t *data,
     data[i * 3 + 2] = sen6x_crc(&response[i * 2], 2);
   }
 
-  if (s_corrupt || (s_bad_status && s_command == 0xd206) ||
+  if (s_corrupt || (s_bad_serial && s_command == 0xd033) ||
+      (s_bad_status && s_command == 0xd206) ||
       (s_bad_counts && s_command == 0x0316) ||
       (s_bad_measurement && s_command == s_read_command)) {
     data[size - 1] ^= 1;
@@ -192,6 +203,8 @@ static void test_sensor_changes(sen6x_handle_t sensor) {
   assert(monitor.reading.state == SEN6X_STATE_READY && s_starts == starts + 1);
   assert(monitor.reading.sample.values[SEN6X_CO2] == 100.0f);
   assert(monitor.reading.device_status == 0x00200810);
+  assert(strcmp(monitor.reading.identity.serial, "A12345") == 0);
+  assert(monitor.reading.identity.firmware == 0x0211);
 
   s_bad_status = true;
   assert(sen6x_monitor_poll(&monitor, sensor, 5000000) == ESP_OK);
@@ -204,6 +217,8 @@ static void test_sensor_changes(sen6x_handle_t sensor) {
   assert_unavailable(&monitor, SEN6X_STATE_ABSENT);
   assert(monitor.reading.model == SEN6X_MODEL_UNKNOWN);
   assert(monitor.reading.device_status == SEN6X_STATUS_UNAVAILABLE);
+  assert(!monitor.reading.identity.serial[0] &&
+         monitor.reading.identity.firmware == SEN6X_FIRMWARE_UNKNOWN);
 
   s_absent = false;
   s_ready = false;
@@ -408,6 +423,16 @@ int main(void) {
     assert(sample.values[SEN6X_PM2_5] == 10.0f);
     assert(sample.values[SEN6X_TEMPERATURE] == 0.5f);
   }
+
+  sen6x_identity_t identity;
+  s_bad_serial = true;
+  sen6x_read_identity(sensor, &identity);
+  assert(!identity.serial[0] && identity.firmware == 0x0211);
+  s_bad_serial = false;
+  s_serial = "01234567890123456789012345678901";
+  sen6x_read_identity(sensor, &identity);
+  assert(!identity.serial[0]);
+  s_serial = "A12345";
 
   s_counts[1] = UINT16_MAX;
   s_counts[3] = 352;

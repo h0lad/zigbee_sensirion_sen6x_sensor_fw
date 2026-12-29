@@ -20,12 +20,15 @@ typedef struct {
   sen6x_model_t model;
   sen6x_state_t state;
   uint32_t device_status;
+  sen6x_identity_t identity;
   sen6x_sample_t sample;
 } sen6x_reading_t;
 
 typedef struct {
   sen6x_reading_t reading;
   bool measuring;
+
+  int64_t identity_refresh_us;
   int64_t last_sample_us;
   int64_t restart_after_us;
 
