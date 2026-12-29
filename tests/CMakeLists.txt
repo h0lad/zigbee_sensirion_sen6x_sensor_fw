@@ -63,3 +63,10 @@ target_compile_options(serial_protocol_test PRIVATE -Wall -Wextra -Werror -UNDEB
 target_link_options(serial_protocol_test PRIVATE -Wl,--gc-sections)
 target_link_libraries(serial_protocol_test PRIVATE m)
 add_test(NAME serial_protocol COMMAND serial_protocol_test)
+
+add_executable(reporting_test reporting_test.c ../main/reporting.c)
+target_include_directories(reporting_test PRIVATE ../main ../components/sen6x/include)
+target_compile_features(reporting_test PRIVATE c_std_11)
+target_compile_options(reporting_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+target_link_libraries(reporting_test PRIVATE m)
+add_test(NAME reporting COMMAND reporting_test)

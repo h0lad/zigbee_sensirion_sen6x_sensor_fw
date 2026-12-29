@@ -1,0 +1,172 @@
+#include "reporting.h"
+
+#include <math.h>
+#include <stdlib.h>
+
+typedef struct {
+  float minimum;
+  float relative;
+  float fixed;
+} sensitivity_t;
+
+static const sensitivity_t sensitivity[SEN6X_VALUE_COUNT] = {
+    [SEN6X_HUMIDITY] = {2, 0, 2},
+    [SEN6X_TEMPERATURE] = {0.3f, 0, 0.3f},
+    [SEN6X_VOC_INDEX] = {5, 0.05f, 1},
+    [SEN6X_NOX_INDEX] = {5, 0.05f, 1},
+    [SEN6X_CO2] = {30, 0.03f, 50},
+    [SEN6X_FORMALDEHYDE] = {1, 0.05f, 1},
+    [SEN6X_PARTICLES_03_05] = {0.5f, 0.1f, 0.1f},
+    [SEN6X_PARTICLES_05_1] = {0.2f, 0.1f, 0.1f},
+    [SEN6X_PARTICLES_1_25] = {0.1f, 0.1f, 0.1f},
+    [SEN6X_PARTICLES_25_4] = {0.1f, 0.1f, 0.1f},
+    [SEN6X_PARTICLES_4_10] = {0.1f, 0.1f, 0.1f},
+};
+
+static int compare(const void *a, const void *b) {
+  float x = *(const float *)a;
+  float y = *(const float *)b;
+  return (x > y) - (x < y);
+}
+
+static float median(float *values, unsigned count) {
+  qsort(values, count, sizeof(float), compare);
+  return (values[(count - 1) / 2] + values[count / 2]) * 0.5f;
+}
+
+static float learned_noise(const report_channel_t *c, unsigned capacity) {
+  static float scratch[REPORT_MAX_MINUTES * REPORT_WINDOWS_PER_MINUTE];
+  unsigned n = 0;
+  for (unsigned i = 0; i < c->history && i < capacity; i++) {
+    float difference = c->differences[i];
+    if (isfinite(difference)) {
+      scratch[n++] = difference;
+    }
+  }
+
+  if (n < 12) {
+    return NAN;
+  }
+
+  float center = median(scratch, n);
+  for (unsigned i = 0; i < n; i++) {
+    scratch[i] = fabsf(scratch[i] - center);
+  }
+
+  return 1.4826f * median(scratch, n) / sqrtf(2);
+}
+
+static bool observe(report_channel_t *c, unsigned capacity, uint32_t window,
+                    float value) {
+  if (!c->count) {
+    c->window = window;
+    c->previous = NAN;
+    c->stats.noise = NAN;
+  }
+
+  bool complete = false;
+  if (window != c->window) {
+    unsigned elapsed = window - c->window;
+    if (elapsed >= capacity) {
+      c->history = 0;
+      c->stats.noise = NAN;
+    } else {
+      for (unsigned i = 1; i < elapsed; i++) {
+        c->differences[c->history++ % capacity] = NAN;
+      }
+    }
+
+    complete = elapsed == 1 && c->count >= 5;
+    float current = complete ? median(c->samples, c->count) : NAN;
+    c->differences[c->history++ % capacity] = current - c->previous;
+    c->previous = current;
+    if (complete) {
+      c->stats.current = current;
+    } else {
+      c->confirmations = 0;
+    }
+
+    if (window / REPORT_WINDOWS_PER_MINUTE !=
+        c->window / REPORT_WINDOWS_PER_MINUTE) {
+      c->stats.noise = learned_noise(c, capacity);
+    }
+
+    c->count = 0;
+    c->window = window;
+  }
+
+  if (c->count < 10) {
+    c->samples[c->count++] = value;
+  }
+  return complete;
+}
+
+float reporting_update(report_channel_t *c, sen6x_value_t field,
+                       const report_config_t *config, uint32_t now_s,
+                       float value, bool force, bool *send) {
+  report_stats_t *s = &c->stats;
+  bool available = isfinite(value);
+  bool transition = !s->sent || available != isfinite(s->last);
+  c->pending |= force || transition;
+  *send = c->pending;
+
+  if (!available) {
+    c->count = c->history = 0;
+    c->confirmations = 0;
+    s->current = s->noise = s->threshold = NAN;
+    return NAN;
+  }
+
+  if (!c->count || !config->adaptive) {
+    s->current = value;
+    s->noise = NAN;
+  }
+
+  bool complete =
+      config->adaptive &&
+      observe(c, config->learning_minutes * REPORT_WINDOWS_PER_MINUTE,
+              now_s / 10, value);
+  const sensitivity_t *limit = &sensitivity[field];
+  float reference = transition ? value : s->last;
+  s->threshold =
+      config->adaptive
+          ? fmaxf(limit->minimum,
+                  fmaxf(limit->relative * fabsf(reference), 3.5f * s->noise))
+          : limit->fixed;
+
+  if (*send) {
+    return value;
+  }
+
+  uint32_t age = now_s - s->sent_s;
+  if (age >= config->maximum_s) {
+    *send = true;
+    return config->adaptive && isfinite(c->previous) ? c->previous : value;
+  }
+
+  if (!config->adaptive || complete) {
+    float delta = s->current - reference;
+    float magnitude = fabsf(delta);
+    int direction = delta > 0 ? 1 : -1;
+    if (magnitude + 0.00001f < s->threshold) {
+      c->confirmations = 0;
+    } else if (!config->adaptive || magnitude >= 3 * s->threshold) {
+      c->confirmations = 3 * direction;
+    } else {
+      c->confirmations =
+          direction *
+          (c->confirmations * direction > 0 ? abs(c->confirmations) + 1 : 1);
+    }
+  }
+
+  *send = abs(c->confirmations) >= 3 && age >= config->minimum_s;
+  return *send ? s->current : value;
+}
+
+void reporting_sent(report_channel_t *c, uint32_t now_s, float value) {
+  c->stats.sent = true;
+  c->stats.last = value;
+  c->stats.sent_s = now_s;
+  c->pending = false;
+  c->confirmations = 0;
+}
