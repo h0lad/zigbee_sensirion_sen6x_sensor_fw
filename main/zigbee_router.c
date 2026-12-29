@@ -322,10 +322,11 @@ void zigbee_router_reset(void) {
   esp_zigbee_factory_reset();
 }
 
-void zigbee_router_publish(uint8_t model, uint8_t state, const float *values,
-                           size_t count) {
+void zigbee_router_publish(uint8_t model, uint8_t state, uint32_t device_status,
+                           const float *values, size_t count) {
   static uint8_t last_model = UINT8_MAX;
   static uint8_t last_state = UINT8_MAX;
+  static uint32_t last_status = UINT32_MAX;
   static int64_t next_update;
 
   if (!s_events || !initialized() || !values || count != s_profile->count) {
@@ -336,7 +337,7 @@ void zigbee_router_publish(uint8_t model, uint8_t state, const float *values,
 
   int64_t now = esp_timer_get_time();
 
-  if (!changed && now < next_update &&
+  if (!changed && device_status == last_status && now < next_update &&
       !(xEventGroupGetBits(s_events) & ROUTER_REFRESH)) {
     return;
   }
@@ -347,9 +348,10 @@ void zigbee_router_publish(uint8_t model, uint8_t state, const float *values,
 
   bool refresh =
       xEventGroupClearBits(s_events, ROUTER_REFRESH) & ROUTER_REFRESH;
-  zigbee_sensor_update(s_profile, model, state, values,
+  zigbee_sensor_update(s_profile, model, state, device_status, values,
                        network_state() == ROUTER_NETWORK_ONLINE,
                        changed || refresh);
+  last_status = device_status;
   last_model = model;
   last_state = state;
   next_update = now + (int64_t)s_profile->interval_s * 1000000;

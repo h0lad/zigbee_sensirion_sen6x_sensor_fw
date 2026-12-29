@@ -28,5 +28,5 @@ typedef struct {
 
 void zigbee_sensor_register(const zigbee_sensor_profile_t *profile);
 void zigbee_sensor_update(const zigbee_sensor_profile_t *profile, uint8_t model,
-                          uint8_t state, const float *values, bool online,
-                          bool refresh);
+                          uint8_t state, uint32_t device_status,
+                          const float *values, bool online, bool refresh);

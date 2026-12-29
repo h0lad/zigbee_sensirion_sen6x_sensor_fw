@@ -161,7 +161,7 @@ test(
                      universal ? 12 : definition.exposes.length);
         assert.equal(
             reports.reduce((count, report) => count + report.config.length, 0),
-            universal ? 14 : definition.exposes.length);
+            universal ? 15 : definition.exposes.length);
 
         for (const report of reports) {
           if (report.cluster === 'sen6xSensor') {
@@ -246,6 +246,32 @@ test(
                        {sensor_model : 'SEN68', co2 : null});
       assert.equal(report({sensorState : 0}).sensor_model, null);
       assert.equal(report({sensorState : 3}).sensor_model, null);
+    });
+
+test(
+    'device diagnostics distinguish fan speed, latched faults and missing status',
+    () => {
+      const definition =
+          definitions.find((entry) => entry.model === 'SEN6x-Router');
+      const report = (deviceStatus) =>
+          receive(definition, 'sen6xSensor', {deviceStatus});
+      assert.deepEqual(report(0),
+                       {fan_speed_warning : false, sensor_errors : 'none'});
+      assert.deepEqual(report(0x00200810),
+                       {fan_speed_warning : true, sensor_errors : 'pm, fan'});
+      assert.deepEqual(report(0x16c0), {
+        fan_speed_warning : false,
+        sensor_errors : 'co2_1, formaldehyde, co2_2, gas, temperature_humidity'
+      });
+
+      for (const invalid of [0xffffffff, null, -1]) {
+        assert.deepEqual(report(invalid),
+                         {fan_speed_warning : null, sensor_errors : null});
+      }
+
+      assert.equal(
+          receive(definition, 'sen6xSensor', {sensorState : 0}).sensor_errors,
+          null);
     });
 
 test(

@@ -14,6 +14,8 @@ const sensorCluster = {
   attributes : {
     sensorModel : {name : 'sensorModel', ID : 0, type : Zcl.DataType.ENUM8},
     sensorState : {name : 'sensorState', ID : 1, type : Zcl.DataType.ENUM8},
+    deviceStatus :
+        {name : 'deviceStatus', ID : 2, type : Zcl.DataType.BITMAP32},
     routerStatistics :
         {name : 'routerStatistics', ID : 0x10, type : Zcl.DataType.OCTET_STR},
   },
@@ -283,8 +285,31 @@ function normalize(value, scale = 1, invalid) {
   return Math.round(value * scale * 100) / 100;
 }
 
-function decodeStatus({sensorModel, sensorState, routerStatistics}) {
+const fanSpeedWarningMask = 1 << 21;
+const latchedSensorErrors = [
+  [ 12, 'co2_1' ],
+  [ 11, 'pm' ],
+  [ 10, 'formaldehyde' ],
+  [ 9, 'co2_2' ],
+  [ 7, 'gas' ],
+  [ 6, 'temperature_humidity' ],
+  [ 4, 'fan' ],
+];
+
+function decodeStatus(
+    {sensorModel, sensorState, deviceStatus, routerStatistics}) {
   const result = decodeRouterStatistics(routerStatistics);
+
+  if (deviceStatus !== undefined) {
+    const valid = Number.isInteger(deviceStatus) && deviceStatus >= 0 &&
+                  deviceStatus < 0xffffffff;
+    const errors =
+        latchedSensorErrors.filter(([ bit ]) => deviceStatus & (1 << bit))
+            .map(([, name ]) => name);
+    result.fan_speed_warning =
+        valid ? Boolean(deviceStatus & fanSpeedWarningMask) : null;
+    result.sensor_errors = valid ? (errors.join(', ') || 'none') : null;
+  }
 
   const detected = variants[sensorModel];
   if (sensorModel !== undefined) {
@@ -300,6 +325,11 @@ function decodeStatus({sensorModel, sensorState, routerStatistics}) {
 
   const unavailable =
       sensorState !== undefined && result.sensor_status !== 'ready';
+  if (deviceStatus === undefined &&
+      [ 'absent', 'unsupported', 'starting' ].includes(result.sensor_status)) {
+    result.fan_speed_warning = null;
+    result.sensor_errors = null;
+  }
 
   for (const field of measurements) {
     if (unavailable ||
@@ -365,6 +395,21 @@ function createDefinition(variant) {
         'sensor_status',
         {endpoint : 1, cluster : 'sen6xSensor', attribute : 'sensorState'});
 
+    sensors.push(
+        e.binary('fan_speed_warning', access.STATE_GET, true, false)
+            .withCategory('diagnostic')
+            .withDescription(
+                'Fan speed outside tolerance. Particle readings may be unreliable.'));
+    sensors.push(
+        e.text('sensor_errors', access.STATE_GET)
+            .withCategory('diagnostic')
+            .withDescription('Latched SEN6x errors since reset or last clear'));
+    for (const property of ['fan_speed_warning', 'sensor_errors']) {
+      properties.set(
+          property,
+          {endpoint : 1, cluster : 'sen6xSensor', attribute : 'deviceStatus'});
+    }
+
     for (const statistic of routerStatistics) {
       const expose = e.numeric(statistic.property, access.STATE_GET)
                          .withDescription(statistic.description)
@@ -422,20 +467,21 @@ function createDefinition(variant) {
         await reporting.bind(endpoint, coordinatorEndpoint, [ 'sen6xSensor' ]);
 
         const statusReporting =
-            [ 'sensorModel', 'sensorState' ].map((attribute) => ({
-                                                   attribute,
-                                                   minimumReportInterval : 0,
-                                                   maximumReportInterval : 60,
-                                                 }));
+            [ 'sensorModel', 'sensorState', 'deviceStatus' ].map(
+                (attribute) => ({
+                  attribute,
+                  minimumReportInterval : 0,
+                  maximumReportInterval : 60,
+                }));
         statusReporting.push({
           attribute : 'routerStatistics',
           minimumReportInterval : 30,
           maximumReportInterval : 300
         });
         await endpoint.configureReporting('sen6xSensor', statusReporting);
-        await endpoint.read(
-            'sen6xSensor',
-            [ 'sensorModel', 'sensorState', 'routerStatistics' ]);
+        await endpoint.read('sen6xSensor', [
+          'sensorModel', 'sensorState', 'deviceStatus', 'routerStatistics'
+        ]);
       }
 
       for (const field of fields) {

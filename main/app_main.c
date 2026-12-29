@@ -117,6 +117,7 @@ static void sensor_task(void *arg) {
     }
 
     zigbee_router_publish(info ? reading->model : UINT8_MAX, reading->state,
+                          reading->device_status,
                           &reading->sample.values[SEN6X_FIRST_ZIGBEE_VALUE],
                           s_profile.count);
   }

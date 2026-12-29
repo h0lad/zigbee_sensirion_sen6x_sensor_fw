@@ -14,5 +14,5 @@ esp_err_t zigbee_router_start(const zigbee_sensor_profile_t *profile);
 void zigbee_router_pair(void);
 void zigbee_router_reset(void);
 
-void zigbee_router_publish(uint8_t model, uint8_t state, const float *values,
-                           size_t count);
+void zigbee_router_publish(uint8_t model, uint8_t state, uint32_t device_status,
+                           const float *values, size_t count);
