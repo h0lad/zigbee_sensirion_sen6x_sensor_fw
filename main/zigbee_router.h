@@ -7,8 +7,7 @@
 #include "sen6x_monitor.h"
 #include "zigbee_sensor.h"
 
-#define SEN6X_FIRST_ZIGBEE_VALUE (SEN6X_PM1 + SEN6X_PM_MASS_COUNT)
-#define SEN6X_ZIGBEE_VALUE_COUNT (SEN6X_VALUE_COUNT - SEN6X_FIRST_ZIGBEE_VALUE)
+#define SEN6X_FIRST_ZIGBEE_VALUE REPORT_FIRST
 
 typedef enum {
   ROUTER_DIAGNOSTICS,
@@ -37,4 +36,5 @@ bool zigbee_router_poll_settings(uint8_t *interval_days);
 void zigbee_router_pair(void);
 void zigbee_router_reset(void);
 
-void zigbee_router_publish(const sen6x_reading_t *reading);
+bool zigbee_router_adaptive(void);
+void zigbee_router_publish(const sen6x_reading_t *reading, bool fresh);

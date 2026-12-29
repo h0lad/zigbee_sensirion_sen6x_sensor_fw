@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "reporting.h"
+
 typedef enum {
   ZIGBEE_TEMPERATURE = 1,
   ZIGBEE_HUMIDITY,
@@ -15,7 +17,6 @@ typedef struct {
   zigbee_measurement_type_t type;
   uint8_t endpoint;
   const char *description;
-  bool available;
 } zigbee_measurement_t;
 
 typedef struct {
@@ -36,7 +37,10 @@ void zigbee_sensor_register(const zigbee_sensor_profile_t *profile);
 
 void zigbee_sensor_identity(const char serial[32], uint16_t firmware,
                             bool report);
-void zigbee_sensor_update(const zigbee_sensor_profile_t *profile, uint8_t model,
-                          uint8_t state, uint32_t device_status,
-                          uint8_t particle_status, const float *values,
-                          bool online, bool refresh);
+void zigbee_sensor_status(uint8_t model, uint8_t state, uint32_t device_status,
+                          uint8_t particle_status, bool report);
+bool zigbee_sensor_measurement(const zigbee_measurement_t *field, float value,
+                               bool report);
+
+bool zigbee_sensor_reporting(report_config_t *config);
+bool zigbee_sensor_set_reporting(uint16_t attribute, uint16_t value);

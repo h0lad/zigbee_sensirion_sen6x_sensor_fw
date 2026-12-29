@@ -1,3 +1,4 @@
+#include <math.h>
 #include <string.h>
 
 #include "esp_random.h"
@@ -24,7 +25,8 @@
 static const char *TAG = "zigbee_router";
 
 static const zigbee_sensor_profile_t *s_profile;
-static uint16_t s_report_interval_s;
+static report_config_t s_config;
+static report_channel_t s_channels[REPORT_COUNT];
 
 static EventGroupHandle_t s_events;
 static router_retry_t s_retry;
@@ -274,7 +276,7 @@ esp_err_t zigbee_router_start(const zigbee_sensor_profile_t *profile) {
                       ESP_ERR_INVALID_ARG, TAG, "Incomplete sensor profile");
 
   s_profile = profile;
-  s_report_interval_s = profile->interval_s;
+  s_config = (report_config_t){true, profile->interval_s, 3600, 60};
 
   s_events = xEventGroupCreate();
   ESP_RETURN_ON_FALSE(s_events != NULL, ESP_ERR_NO_MEM, TAG,
@@ -301,7 +303,15 @@ bool zigbee_router_poll_settings(uint8_t *interval_days) {
     return false;
   }
 
-  s_report_interval_s = zigbee_sensor_report_interval(s_report_interval_s);
+  report_config_t next;
+  if (zigbee_sensor_reporting(&next)) {
+    if (next.adaptive != s_config.adaptive ||
+        next.learning_minutes != s_config.learning_minutes) {
+      memset(s_channels, 0, sizeof(s_channels));
+    }
+    s_config = next;
+  }
+
   bool requested = zigbee_sensor_poll_cleaning(interval_days);
 
   esp_zigbee_lock_release();
@@ -401,57 +411,93 @@ void zigbee_router_reset(void) {
   esp_zigbee_factory_reset();
 }
 
-void zigbee_router_publish(const sen6x_reading_t *reading) {
+bool zigbee_router_adaptive(void) { return s_config.adaptive; }
+
+void zigbee_router_publish(const sen6x_reading_t *reading, bool fresh) {
   static uint8_t last_model = UINT8_MAX;
   static uint8_t last_state = UINT8_MAX;
   static uint8_t last_particle_status = UINT8_MAX;
   static uint32_t last_status = UINT32_MAX;
-  static int64_t last_update;
   static sen6x_identity_t last_identity;
 
   if (!s_events || !initialized() || !reading ||
-      s_profile->count != SEN6X_ZIGBEE_VALUE_COUNT) {
+      s_profile->count != REPORT_COUNT) {
     return;
   }
 
   uint8_t model = sen6x_model_info(reading->model) ? reading->model : UINT8_MAX;
-  uint8_t state = reading->state;
-  uint32_t device_status = reading->device_status;
+  uint8_t particles = sen6x_particle_status(reading);
+  bool replaced = model != last_model ||
+                  strcmp(reading->identity.serial, last_identity.serial) != 0;
+  bool identity_changed =
+      replaced || reading->identity.firmware != last_identity.firmware;
+  bool state_changed = reading->state != last_state;
+  bool status_changed = state_changed ||
+                        reading->device_status != last_status ||
+                        particles != last_particle_status;
+  if (replaced) {
+    memset(s_channels, 0, sizeof(s_channels));
+  }
 
-  bool changed = model != last_model || state != last_state ||
-                 reading->identity.firmware != last_identity.firmware ||
-                 strcmp(reading->identity.serial, last_identity.serial) != 0;
-
-  int64_t now = esp_timer_get_time();
-  uint8_t particle_status = sen6x_particle_status(reading);
-
-  if (!changed && device_status == last_status &&
-      particle_status == last_particle_status &&
-      now - last_update < (int64_t)s_report_interval_s * 1000000 &&
-      !(xEventGroupGetBits(s_events) & ROUTER_REFRESH)) {
+  bool refresh = xEventGroupGetBits(s_events) & ROUTER_REFRESH;
+  bool update =
+      fresh || reading->state != SEN6X_STATE_READY || refresh || replaced;
+  if (!update && !status_changed && !identity_changed) {
     return;
+  }
+
+  uint32_t now = esp_timer_get_time() / 1000000;
+  const float *values = &reading->sample.values[REPORT_FIRST];
+  bool send[REPORT_COUNT];
+  float output[REPORT_COUNT];
+  if (update) {
+    for (unsigned i = 0; i < REPORT_COUNT; i++) {
+      if (!fresh && reading->state == SEN6X_STATE_READY) {
+        send[i] = true;
+        output[i] = values[i];
+      } else {
+        output[i] = reporting_update(
+            &s_channels[i], REPORT_FIRST + i, &s_config, now, values[i],
+            refresh || replaced || state_changed, &send[i]);
+      }
+    }
   }
 
   if (!esp_zigbee_lock_acquire(pdMS_TO_TICKS(250))) {
     return;
   }
 
-  bool refresh =
-      xEventGroupClearBits(s_events, ROUTER_REFRESH) & ROUTER_REFRESH;
   bool online = network_state() == ROUTER_NETWORK_ONLINE;
+  if (online && refresh) {
+    xEventGroupClearBits(s_events, ROUTER_REFRESH);
+  }
+  if (identity_changed || refresh) {
+    zigbee_sensor_identity(reading->identity.serial, reading->identity.firmware,
+                           online);
+  }
+  if (status_changed || replaced || refresh) {
+    zigbee_sensor_status(model, reading->state, reading->device_status,
+                         particles, online);
+  }
 
-  zigbee_sensor_identity(reading->identity.serial, reading->identity.firmware,
-                         online && (changed || refresh));
-  zigbee_sensor_update(s_profile, model, state, device_status, particle_status,
-                       &reading->sample.values[SEN6X_FIRST_ZIGBEE_VALUE],
-                       online, changed || refresh);
+  if (update) {
+    for (unsigned i = 0; i < REPORT_COUNT; i++) {
+      const zigbee_measurement_t *field = &s_profile->measurements[i];
+      bool report = online && send[i];
+      if (zigbee_sensor_measurement(field, output[i], report) && report) {
+        reporting_sent(&s_channels[i], now, output[i]);
+      }
+      if (isfinite(output[i]) && output[i] != values[i]) {
+        zigbee_sensor_measurement(field, values[i], false);
+      }
+    }
+  }
 
   last_identity = reading->identity;
-  last_particle_status = particle_status;
-  last_status = device_status;
+  last_particle_status = particles;
+  last_status = reading->device_status;
   last_model = model;
-  last_state = state;
-  last_update = now;
+  last_state = reading->state;
 
   esp_zigbee_lock_release();
 }

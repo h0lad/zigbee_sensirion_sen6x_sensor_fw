@@ -152,6 +152,21 @@ static void add_status_cluster(ezb_af_ep_desc_t endpoint, uint16_t interval_s) {
       EZB_ZCL_ATTR_ACCESS_READ_WRITE | EZB_ZCL_ATTR_ACCESS_PERSISTENT,
       &interval_s));
 
+  uint8_t adaptive = 1;
+  uint16_t maximum_s = 3600;
+  uint16_t learning_minutes = 60;
+  uint8_t persistent =
+      EZB_ZCL_ATTR_ACCESS_READ_WRITE | EZB_ZCL_ATTR_ACCESS_PERSISTENT;
+  check_zigbee(ezb_zcl_custom_cluster_desc_add_attr(
+      status, SENSOR_ADAPTIVE_ATTRIBUTE, EZB_ZCL_ATTR_TYPE_BOOL, persistent,
+      &adaptive));
+  check_zigbee(ezb_zcl_custom_cluster_desc_add_attr(
+      status, SENSOR_MAX_INTERVAL_ATTRIBUTE, EZB_ZCL_ATTR_TYPE_UINT16,
+      persistent, &maximum_s));
+  check_zigbee(ezb_zcl_custom_cluster_desc_add_attr(
+      status, SENSOR_LEARNING_ATTRIBUTE, EZB_ZCL_ATTR_TYPE_UINT16, persistent,
+      &learning_minutes));
+
   if (ezb_zcl_cluster_get_attr_desc(status,
                                     EZB_ZCL_ATTR_GLOBAL_CLUSTER_REVISION_ID,
                                     EZB_ZCL_STD_MANUF_CODE) == NULL) {
@@ -174,6 +189,43 @@ static bool write_setting(uint16_t id, void *value) {
   return ezb_zcl_set_attr_value(
              SENSOR_ENDPOINT, SENSOR_STATUS_CLUSTER, EZB_ZCL_CLUSTER_SERVER, id,
              EZB_ZCL_STD_MANUF_CODE, value, true) == EZB_ZCL_STATUS_SUCCESS;
+}
+
+static bool read_setting(uint16_t id, void *value) {
+  ezb_zcl_attr_desc_t attr = sensor_attribute(id);
+  return attr && ezb_zcl_attr_desc_get_value(attr, value) == EZB_ERR_NONE;
+}
+
+bool zigbee_sensor_reporting(report_config_t *config) {
+  uint8_t enabled;
+  uint16_t maximum, minutes;
+  uint16_t minimum = zigbee_sensor_report_interval(0);
+  if (!minimum || !read_setting(SENSOR_ADAPTIVE_ATTRIBUTE, &enabled) ||
+      enabled > 1 || !read_setting(SENSOR_MAX_INTERVAL_ATTRIBUTE, &maximum) ||
+      maximum < 300 || maximum > 3600 ||
+      !read_setting(SENSOR_LEARNING_ATTRIBUTE, &minutes) || minutes < 5 ||
+      minutes > REPORT_MAX_MINUTES) {
+    return false;
+  }
+
+  *config = (report_config_t){enabled, minimum, maximum, minutes};
+  return true;
+}
+
+bool zigbee_sensor_set_reporting(uint16_t attribute, uint16_t value) {
+  switch (attribute) {
+  case SENSOR_ADAPTIVE_ATTRIBUTE: {
+    uint8_t enabled = value;
+    return value <= 1 && write_setting(attribute, &enabled);
+  }
+  case SENSOR_MAX_INTERVAL_ATTRIBUTE:
+    return value >= 300 && value <= 3600 && write_setting(attribute, &value);
+  case SENSOR_LEARNING_ATTRIBUTE:
+    return value >= 5 && value <= REPORT_MAX_MINUTES &&
+           write_setting(attribute, &value);
+  default:
+    return false;
+  }
 }
 
 bool zigbee_sensor_request_clean(void) {
@@ -287,7 +339,7 @@ void zigbee_sensor_register(const zigbee_sensor_profile_t *profile) {
   zigbee_ota_start(SENSOR_ENDPOINT);
 }
 
-static void publish(uint8_t endpoint, uint16_t cluster, uint16_t attribute,
+static bool publish(uint8_t endpoint, uint16_t cluster, uint16_t attribute,
                     const void *value, bool report) {
   ezb_zcl_status_t status = ezb_zcl_set_attr_value(
       endpoint, cluster, EZB_ZCL_CLUSTER_SERVER, attribute,
@@ -296,11 +348,11 @@ static void publish(uint8_t endpoint, uint16_t cluster, uint16_t attribute,
     ESP_LOGW(TAG,
              "Attribute update failed on endpoint %u, cluster 0x%04x: 0x%x",
              endpoint, cluster, status);
-    return;
+    return false;
   }
 
   if (!report) {
-    return;
+    return true;
   }
 
   const ezb_zcl_report_attr_cmd_t command = {
@@ -320,6 +372,7 @@ static void publish(uint8_t endpoint, uint16_t cluster, uint16_t attribute,
     ESP_LOGD(TAG, "Report deferred for endpoint %u, cluster 0x%04x: 0x%x",
              endpoint, cluster, err);
   }
+  return err == EZB_ERR_NONE;
 }
 
 void zigbee_sensor_identity(const char serial[32], uint16_t firmware,
@@ -331,55 +384,46 @@ void zigbee_sensor_identity(const char serial[32], uint16_t firmware,
           data, report);
 }
 
-void zigbee_sensor_update(const zigbee_sensor_profile_t *profile, uint8_t model,
-                          uint8_t state, uint32_t device_status,
-                          uint8_t particle_status, const float *values,
-                          bool online, bool refresh) {
+void zigbee_sensor_status(uint8_t model, uint8_t state, uint32_t device_status,
+                          uint8_t particle_status, bool report) {
   publish(SENSOR_ENDPOINT, SENSOR_STATUS_CLUSTER,
-          SENSOR_PARTICLE_STATUS_ATTRIBUTE, &particle_status,
-          online && refresh);
+          SENSOR_PARTICLE_STATUS_ATTRIBUTE, &particle_status, report);
   publish(SENSOR_ENDPOINT, SENSOR_STATUS_CLUSTER,
-          SENSOR_DEVICE_STATUS_ATTRIBUTE, &device_status, online && refresh);
+          SENSOR_DEVICE_STATUS_ATTRIBUTE, &device_status, report);
   publish(SENSOR_ENDPOINT, SENSOR_STATUS_CLUSTER, SENSOR_MODEL_ATTRIBUTE,
-          &model, online && refresh);
+          &model, report);
   publish(SENSOR_ENDPOINT, SENSOR_STATUS_CLUSTER, SENSOR_STATE_ATTRIBUTE,
-          &state, online && refresh);
+          &state, report);
+}
 
-  for (size_t i = 0; i < profile->count; i++) {
-    zigbee_measurement_t *field = &profile->measurements[i];
-    float value = values[i];
-    bool available = isfinite(value);
-    bool report = online && (refresh || available != field->available);
-    field->available = available;
-
-    switch (field->type) {
-    case ZIGBEE_TEMPERATURE: {
-      int16_t temperature =
-          value >= -40 && value <= 85 ? lroundf(value * 100) : INT16_MIN;
-      publish(SENSOR_ENDPOINT, EZB_ZCL_CLUSTER_ID_TEMPERATURE_MEASUREMENT, 0,
-              &temperature, report);
-      break;
-    }
-    case ZIGBEE_HUMIDITY: {
-      uint16_t humidity =
-          value >= 0 && value <= 100 ? lroundf(value * 100) : UINT16_MAX;
-      publish(SENSOR_ENDPOINT, EZB_ZCL_CLUSTER_ID_REL_HUMIDITY_MEASUREMENT, 0,
-              &humidity, report);
-      break;
-    }
-    case ZIGBEE_CO2:
-      value /= 1000000.0f;
-      publish(SENSOR_ENDPOINT, EZB_ZCL_CLUSTER_ID_CARBON_DIOXIDE_MEASUREMENT, 0,
-              &value, report);
-      break;
-    case ZIGBEE_ANALOG: {
-      uint8_t status = available ? 0 : EZB_ZCL_ANALOG_INPUT_STATUS_FLAGS_FAULT;
-      publish(field->endpoint, EZB_ZCL_CLUSTER_ID_ANALOG_INPUT,
-              EZB_ZCL_ATTR_ANALOG_INPUT_STATUS_FLAGS_ID, &status, false);
-      publish(field->endpoint, EZB_ZCL_CLUSTER_ID_ANALOG_INPUT,
-              EZB_ZCL_ATTR_ANALOG_INPUT_PRESENT_VALUE_ID, &value, report);
-      break;
-    }
-    }
+bool zigbee_sensor_measurement(const zigbee_measurement_t *field, float value,
+                               bool report) {
+  switch (field->type) {
+  case ZIGBEE_TEMPERATURE: {
+    int16_t temperature =
+        value >= -40 && value <= 85 ? lroundf(value * 100) : INT16_MIN;
+    return publish(SENSOR_ENDPOINT, EZB_ZCL_CLUSTER_ID_TEMPERATURE_MEASUREMENT,
+                   0, &temperature, report);
   }
+  case ZIGBEE_HUMIDITY: {
+    uint16_t humidity =
+        value >= 0 && value <= 100 ? lroundf(value * 100) : UINT16_MAX;
+    return publish(SENSOR_ENDPOINT, EZB_ZCL_CLUSTER_ID_REL_HUMIDITY_MEASUREMENT,
+                   0, &humidity, report);
+  }
+  case ZIGBEE_CO2:
+    value /= 1000000.0f;
+    return publish(SENSOR_ENDPOINT,
+                   EZB_ZCL_CLUSTER_ID_CARBON_DIOXIDE_MEASUREMENT, 0, &value,
+                   report);
+  case ZIGBEE_ANALOG: {
+    uint8_t status =
+        isfinite(value) ? 0 : EZB_ZCL_ANALOG_INPUT_STATUS_FLAGS_FAULT;
+    publish(field->endpoint, EZB_ZCL_CLUSTER_ID_ANALOG_INPUT,
+            EZB_ZCL_ATTR_ANALOG_INPUT_STATUS_FLAGS_ID, &status, false);
+    return publish(field->endpoint, EZB_ZCL_CLUSTER_ID_ANALOG_INPUT,
+                   EZB_ZCL_ATTR_ANALOG_INPUT_PRESENT_VALUE_ID, &value, report);
+  }
+  }
+  return false;
 }

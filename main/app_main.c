@@ -33,7 +33,7 @@ static const zigbee_sensor_profile_t s_profile = {
     .manufacturer = "DIY-SEN6",
     .model = "SEN6x-Router",
     .measurements = &s_measurements[SEN6X_FIRST_ZIGBEE_VALUE],
-    .count = SEN6X_ZIGBEE_VALUE_COUNT,
+    .count = REPORT_COUNT,
     .interval_s = CONFIG_SEN6X_REPORT_INTERVAL,
 };
 
@@ -98,8 +98,12 @@ static void sensor_task(void *arg) {
   sen6x_state_t last_state = SEN6X_STATE_COUNT;
   const sen6x_reading_t *reading = &monitor.reading;
 
+  TickType_t wake = xTaskGetTickCount();
   while (true) {
-    vTaskDelay(pdMS_TO_TICKS(2000));
+    TickType_t period = pdMS_TO_TICKS(zigbee_router_adaptive() ? 1000 : 2000);
+    if (xTaskDelayUntil(&wake, period) == pdFALSE) {
+      wake = xTaskGetTickCount();
+    }
     int64_t now = esp_timer_get_time();
 
     esp_err_t err = sensor ? ESP_OK : sen6x_create(&config, &sensor);
@@ -123,7 +127,7 @@ static void sensor_task(void *arg) {
     }
 
     serial_console_update(&monitor, err);
-    zigbee_router_publish(reading);
+    zigbee_router_publish(reading, err == ESP_OK);
   }
 }
 
