@@ -89,8 +89,6 @@ python3 tools/sen6x_cli.py --count 30 --interval 2 watch read > samples.jsonl
 | Configure | `set adaptive_reporting 1`, `set report_max_interval 1800`, `set auto_clean_interval 7` |
 | Control | `clean`, `publish`, `pair` |
 
-Use `watch router` over USB for network diagnostics and OTA progress. During a download, `ota_received` counts bytes of the complete Zigbee image, including its header. Compare it with `ota_total`.
-
 ## Zigbee OTA
 
 **Prefer USB. A failed OTA update can leave the node unreachable.**
