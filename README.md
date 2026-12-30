@@ -39,8 +39,7 @@ idf.py -p /dev/ttyACM0 flash monitor
 2. For Zigbee2MQTT 2.11+ -> set `advanced.enable_external_js` to `true` in `configuration.yaml`.
 3. Restart Zigbee2MQTT -> Permit Join -> power on the board.
 
-The same converter supports every listed SEN6x model. The universal device uses the detected sensor model to show only supported measurements; unsupported channels are also skipped during configuration. If the hardware model is not yet known, all measurement fields remain available for discovery.
-
+The same converter supports every listed SEN6x model.
 
 ### Particle counts
 
@@ -56,15 +55,11 @@ Non-overlapping bands in particles/cm³.
 
 ### Settings and diagnostics
 
-After updating the firmware and converter, restart Zigbee2MQTT and reconfigure the device. Existing heartbeat settings are preserved: set `report_max_interval` to `1800` if the device previously used 3600 seconds.
-
 | `reporting_status` | When measurements are sent |
 | --- | --- |
 | `CYCLIC` | Every `report_interval` seconds, even if values stay the same |
 | `ADAPTIVE_LEARNING` | Cyclic reports for 24 hours of fresh measurements, without event detection |
 | `ADAPTIVE` | Relative changes trigger early reports; quiet channels report every 30 minutes by default |
-
-Enabling adaptive reporting, replacing the sensor or restarting the board starts a new 24-hour learning period. Thresholds then follow the current level and local variability, so moving the sensor does not require another learning day. The robust daily profile tolerates occasional cooking, showering and vacuuming periods. See [algorithm, research and tests](docs/reporting.md).
 
 | Property | Meaning |
 | --- | --- |
