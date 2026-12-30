@@ -13,8 +13,9 @@ recurring daily activity model. Training therefore estimates background
 variability rather than treating every observed level as normal. A portable
 sensor also needs thresholds relative to its present environment.
 
-The implementation combines robust scale estimates, a short median filter and
-EWMA smoothing. This is a practical embedded design, not a claim of optimal
+The [multiscale MOSUM detector](event-detection.md) learns typical changes
+across adjacent windows. A separate robust dispersion estimate and EWMA
+control follow-up reports during a change. This is a practical embedded design, not a claim of optimal
 accuracy on real household data. Its thresholds require evaluation on real
 sensor traces if a particular false-alarm rate or detection guarantee is needed.
 
@@ -24,7 +25,7 @@ sensor traces if a particular false-alarm rate or detection guarantee is needed.
 | Median absolute deviation (MAD) | Selected for robustness and small, bounded memory. Used hierarchically to limit the influence of occasional activity periods. |
 | Shewhart-style immediate threshold | Selected for large changes, after a median of three fresh samples rejects an isolated spike. |
 | EWMA | Selected for smaller persistent changes. Smoothing needs one float per channel and reacts to gradual movement. |
-| CUSUM | A useful alternative for small mean shifts, but it introduces cumulative evidence and reset parameters. The implementation uses EWMA plus a minimum current deviation instead. |
+| CUSUM | A useful alternative for small mean shifts, but it introduces cumulative evidence and reset parameters. MOSUM tracks a moving reference without accumulating deviations indefinitely. |
 
 MAD and its normal-distribution scale factor are described by
 [NIST](https://www.itl.nist.gov/div898/software/dataplot/refman2/auxillar/mad.htm)
@@ -75,8 +76,24 @@ There is no new learning phase when the location changes, and the level change
 itself can trigger a report. A relocation and a real activity event cannot be
 reliably distinguished from these sensor values alone.
 
-## Adaptive detection
+## Event detection and follow-up reports
 
+For each channel, compare adjacent means over 3, 30 and 180 fresh filtered
+samples at nominally 1 Hz. Each scale records its largest absolute difference
+in each five-minute block with at least 225 valid contrasts. Use the median
+of up to 288 completed blocks. When at least four of the last seven blocks
+are usable, clamp this estimate between the recent median divided and
+multiplied by 1.15. Gaps over two seconds and invalid data clear the windows.
+
+The trigger is 2.7 times the larger of that estimate and one sensor resolution
+step. Until a scale has usable history it uses the minimum change below.
+Any scale can start a change. A channel settles after 15 consecutive filtered
+observations below 60% of the trigger on all scales. A stable plateau can
+therefore settle at a new level. This does not imply safe air quality.
+The first active channel and the last channel to settle trigger snapshots of
+all available channels. Zigbee sends them as individual attribute reports.
+
+During an active change the following thresholds limit additional updates.
 The reference level is the last successfully sent measurement, not an absolute
 level learned in the original room. Concentration noise estimates are scaled
 back into measurement units at this reference level. The threshold is

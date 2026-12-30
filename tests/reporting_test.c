@@ -80,7 +80,7 @@ static void test_sustained_small_change(void) {
   }
   unsigned detected = 0;
   for (unsigned t = 10; t < 30; t++) {
-    if (poll(&c, SEN6X_HUMIDITY, t, 53, REPORT_ADAPTIVE)) {
+    if (poll(&c, SEN6X_HUMIDITY, t, 53, REPORT_ADAPTIVE) && !detected) {
       detected = t;
     }
   }
@@ -179,7 +179,69 @@ static void test_relative_noise(void) {
   assert(fabsf(b.stats.threshold / a.stats.threshold - 3) < 0.001f);
 }
 
+static void test_multiscale(void) {
+  report_channel_t c = {0};
+  for (unsigned t = 0; t < 3600; t++) {
+    poll(&c, SEN6X_CO2, t, 500, REPORT_ADAPTIVE_LEARNING);
+    assert(!c.detector.active);
+  }
+  // An 8 ppm drift over four minutes is below the 30 ppm update floor.
+  // Refreshes must not mask the rising contrast on the long window.
+  unsigned first = 0;
+  for (unsigned t = 3600; t < 3840; t++) {
+    float value = 500 + (t - 3600) / 30;
+    reporting_sent(&c, t, value);
+    if (poll(&c, SEN6X_CO2, t, value, REPORT_ADAPTIVE) && !first) {
+      first = t;
+      assert(c.detector.active);
+      assert(c.detector.scale[0].peak < 2.7f);
+      assert(c.detector.scale[1].peak < 2.7f);
+    }
+  }
+  assert(first > 3600 && first < 3840);
+  unsigned end = 0;
+  for (unsigned t = 3840; t < 4300; t++) {
+    if (poll(&c, SEN6X_CO2, t, 508, REPORT_ADAPTIVE))
+      end = t;
+  }
+  assert(end && !c.detector.active);
+  unsigned head = c.detector.head;
+  assert(!poll(&c, SEN6X_CO2, 4299, 5000, REPORT_ADAPTIVE));
+  assert(head == c.detector.head);
+  poll(&c, SEN6X_CO2, 4310, 900, REPORT_ADAPTIVE);
+  assert(!c.detector.used && !c.detector.active);
+}
+
+static void test_block_adaptation(void) {
+  report_channel_t c = {0};
+  for (unsigned t = 0; t <= 9000; t++) {
+    float amplitude = t >= 3600 && t < 6300 ? 10 : 1;
+    float value = 100 + (t / 5 % 2) * amplitude;
+    poll(&c, SEN6X_VOC_INDEX, t, value, REPORT_ADAPTIVE_LEARNING);
+    if (t == 3600 || t == 9000)
+      assert(c.detector.scale[0].typical < 2);
+    if (t == 6300)
+      assert(c.detector.scale[0].typical > 8);
+  }
+}
+
+static void test_snapshot(void) {
+  report_channel_t channels[REPORT_COUNT] = {0};
+  float values[REPORT_COUNT] = {NAN, 21, 100};
+  bool send[REPORT_COUNT] = {0};
+  reporting_failed(&channels[1], 10);
+  reporting_snapshot(channels, 10, values, send);
+  assert(!send[0] && !channels[0].pending);
+  assert(!send[1] && channels[1].pending);
+  assert(send[2] && channels[2].pending);
+  reporting_snapshot(channels, 11, values, send);
+  assert(send[1]);
+}
+
 int main(void) {
+  test_multiscale();
+  test_block_adaptation();
+  test_snapshot();
   test_learning_clock();
   test_learning_is_cyclic_even_during_events();
   test_half_hour_and_spikes();

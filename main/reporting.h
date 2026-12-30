@@ -30,7 +30,26 @@ typedef struct {
   bool sent;
 } report_stats_t;
 
+#define REPORT_SCALES 3
+#define REPORT_RING 360
+#define REPORT_BLOCKS 288
+
 typedef struct {
+  float history[REPORT_BLOCKS];
+  float peak, typical;
+  unsigned valid;
+} report_scale_t;
+
+typedef struct {
+  report_scale_t scale[REPORT_SCALES];
+  float ring[REPORT_RING];
+  uint32_t block;
+  unsigned head, used, next, filled, quiet;
+  bool active;
+} report_detector_t;
+
+typedef struct {
+  report_detector_t detector;
   report_stats_t stats;
   // Hierarchical robust noise profile: seconds -> minutes -> half hours.
   float samples[60];
@@ -58,6 +77,8 @@ report_mode_t reporting_mode(const report_config_t *config, uint32_t elapsed_s);
 float reporting_update(report_channel_t *channel, sen6x_value_t field,
                        const report_config_t *config, report_mode_t mode,
                        uint32_t now_s, float value, bool force, bool *send);
+void reporting_snapshot(report_channel_t *channels, uint32_t now_s,
+                        const float *values, bool *send);
 void reporting_failed(report_channel_t *channel, uint32_t now_s);
 void reporting_sent(report_channel_t *channel, uint32_t now_s, float value);
 

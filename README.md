@@ -59,7 +59,7 @@ Non-overlapping bands in particles/cm³.
 | --- | --- |
 | `CYCLIC` | Every `report_interval` seconds, even if values stay the same |
 | `ADAPTIVE_LEARNING` | Cyclic reports for 24 hours of fresh measurements, without event detection |
-| `ADAPTIVE` | Relative changes trigger early reports; quiet channels report every 30 minutes by default |
+| `ADAPTIVE` | [Multiscale changes](docs/reporting.md) trigger snapshots. Quiet channels report every 30 minutes by default |
 
 | Property | Meaning |
 | --- | --- |

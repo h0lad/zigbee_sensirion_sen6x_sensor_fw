@@ -491,15 +491,22 @@ void zigbee_router_publish(const sen6x_reading_t *reading, bool fresh) {
   bool send[REPORT_COUNT];
   float output[REPORT_COUNT];
   if (update) {
+    bool was_active = false, active = false;
     for (unsigned i = 0; i < REPORT_COUNT; i++) {
       if (!fresh && reading->state == SEN6X_STATE_READY) {
         send[i] = true;
         output[i] = values[i];
       } else {
+        was_active |= s_channels[i].detector.active;
         output[i] = reporting_update(
             &s_channels[i], REPORT_FIRST + i, &s_config, mode, now, values[i],
             refresh || replaced || state_changed, &send[i]);
+        active |= s_channels[i].detector.active;
       }
+    }
+    // One coherent snapshot at the start and end of overlapping changes.
+    if (fresh && mode == REPORT_ADAPTIVE && was_active != active) {
+      reporting_snapshot(s_channels, now, output, send);
     }
   }
 

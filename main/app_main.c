@@ -141,7 +141,7 @@ void app_main(void) {
   ESP_ERROR_CHECK(pairing_button_start());
   ESP_ERROR_CHECK(serial_console_start());
   ESP_ERROR_CHECK(
-      xTaskCreate(sensor_task, "sen6x_sensor", 4096, NULL, 4, NULL) == pdPASS
+      xTaskCreate(sensor_task, "sen6x_sensor", 6144, NULL, 4, NULL) == pdPASS
           ? ESP_OK
           : ESP_ERR_NO_MEM);
 }
