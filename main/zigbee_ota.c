@@ -219,6 +219,8 @@ static esp_err_t check_update(void) {
     return ESP_ERR_INVALID_STATE;
   }
 
+  ESP_LOGI(TAG, "Checking received image in partition %s",
+           s_partition->label);
   esp_ota_handle_t handle = s_handle;
   s_handle = 0;
   ESP_RETURN_ON_ERROR(esp_ota_end(handle), TAG,
@@ -238,7 +240,8 @@ static esp_err_t check_update(void) {
   }
 
   s_phase = OTA_VERIFIED;
-  ESP_LOGI(TAG, "Firmware verified; waiting for server approval");
+  ESP_LOGI(TAG, "Firmware %s verified; waiting for server approval",
+           description.version);
   return ESP_OK;
 }
 
@@ -254,7 +257,9 @@ static esp_err_t finish_update(uint32_t delay) {
       esp_timer_start_once(s_restart_timer,
                            delay == 0 ? 1000000 : (uint64_t)delay * 1000000),
       TAG, "Restart scheduling failed");
-  ESP_LOGI(TAG, "Update complete; restarting in %lu seconds", delay);
+  ESP_LOGI(TAG, "Update complete; boot partition %s, restarting in %lu "
+                  "seconds",
+           s_partition->label, delay);
   return ESP_OK;
 }
 
@@ -289,6 +294,9 @@ handle_progress(ezb_zcl_ota_upgrade_client_progress_message_t *message) {
                            message->in.receiving.block,
                            message->in.receiving.block_size)) {
       err = ESP_ERR_INVALID_RESPONSE;
+    } else if (s_image.received == s_image.total_size) {
+      ESP_LOGI(TAG, "Firmware image fully received: %lu/%lu bytes",
+               s_image.received, s_image.total_size);
     }
     break;
   case EZB_ZCL_OTA_UPGRADE_PROGRESS_CHECK:
@@ -306,9 +314,13 @@ handle_progress(ezb_zcl_ota_upgrade_client_progress_message_t *message) {
       err = ESP_ERR_INVALID_STATE;
     } else {
       s_phase = OTA_APPROVED;
+      ESP_LOGI(TAG, "Server approved firmware 0x%08lx; waiting for finish",
+               s_image.file_version);
     }
     break;
   case EZB_ZCL_OTA_UPGRADE_PROGRESS_FINISH:
+    ESP_LOGI(TAG, "Server requested finish with %lu second delay",
+             message->in.finish.count_down_delay);
     err = finish_update(message->in.finish.count_down_delay);
     break;
   case EZB_ZCL_OTA_UPGRADE_PROGRESS_ABORT:
