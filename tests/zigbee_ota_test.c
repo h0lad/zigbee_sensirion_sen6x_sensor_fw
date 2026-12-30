@@ -45,6 +45,7 @@ static unsigned s_restart_count;
 static unsigned s_query_count;
 static unsigned s_fail_stage;
 static bool s_partition_missing;
+static bool s_valid_ignored;
 
 void ezb_aps_get_trust_center_address(ezb_extaddr_t *address) {
   address->u64 = COORDINATOR;
@@ -73,7 +74,9 @@ esp_err_t esp_ota_get_state_partition(const esp_partition_t *partition,
 
 esp_err_t esp_ota_mark_app_valid_cancel_rollback(void) {
   s_valid_count++;
-  s_boot_state = ESP_OTA_IMG_VALID;
+  if (!s_valid_ignored) {
+    s_boot_state = ESP_OTA_IMG_VALID;
+  }
   return ESP_OK;
 }
 
@@ -495,16 +498,20 @@ static void test_boot(bool healthy) {
   offer(COORDINATOR, false);
   if (healthy) {
     s_now = 59999999;
-    zigbee_ota_poll(true, s_now);
+    zigbee_ota_poll(false, s_now);
     assert(s_valid_count == 0);
 
     s_now = 60000000;
+    s_valid_ignored = true;
     zigbee_ota_poll(false, s_now);
-    assert(s_valid_count == 0 && s_query_count == 0);
+    assert(s_valid_count == 1 && s_timers[1].active &&
+           s_boot_state == ESP_OTA_IMG_PENDING_VERIFY && s_query_count == 0);
+    s_valid_ignored = false;
+    zigbee_ota_poll(false, s_now);
+    assert(s_valid_count == 2 && s_boot_state == ESP_OTA_IMG_VALID &&
+           !s_timers[1].active && s_query_count == 0);
     zigbee_ota_poll(true, s_now);
-    assert(s_valid_count == 1 && !s_timers[1].active);
-    zigbee_ota_poll(true, s_now);
-    assert(s_valid_count == 1);
+    assert(s_valid_count == 2 && s_query_count == 1);
     s_timers[1].callback(NULL);
     assert(s_rollback_count == 0);
   } else {

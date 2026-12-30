@@ -117,16 +117,41 @@ esp_err_t zigbee_ota_init(void) {
 }
 
 static void confirm_running(int64_t now) {
-  if (!s_boot_confirmed && now >= 60000000) {
-    esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
-    if (err == ESP_OK) {
-      s_boot_confirmed = true;
-      esp_timer_stop(s_validation_timer);
-      ESP_LOGI(TAG, "Firmware startup validated");
-    } else {
+  if (s_boot_confirmed || now < 60000000) {
+    return;
+  }
+
+  esp_ota_img_states_t state;
+  esp_err_t err = esp_ota_get_state_partition(
+      esp_ota_get_running_partition(), &state);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Firmware validation state read failed: %s",
+             esp_err_to_name(err));
+    return;
+  }
+
+  if (state != ESP_OTA_IMG_VALID) {
+    err = esp_ota_mark_app_valid_cancel_rollback();
+    if (err != ESP_OK) {
       ESP_LOGE(TAG, "Firmware validation failed: %s", esp_err_to_name(err));
+      return;
+    }
+
+    err = esp_ota_get_state_partition(esp_ota_get_running_partition(), &state);
+    if (err != ESP_OK) {
+      ESP_LOGE(TAG, "Firmware validation readback failed: %s",
+               esp_err_to_name(err));
+      return;
+    }
+    if (state != ESP_OTA_IMG_VALID) {
+      ESP_LOGE(TAG, "Firmware validation not persisted (state %d)", state);
+      return;
     }
   }
+
+  s_boot_confirmed = true;
+  esp_timer_stop(s_validation_timer);
+  ESP_LOGI(TAG, "Firmware startup validated");
 }
 
 static bool write_image(void *context, const uint8_t *data, size_t size) {
@@ -361,11 +386,11 @@ void zigbee_ota_poll(bool online, int64_t now) {
     s_next_query = now + OTA_QUERY_RETRY_US;
   }
 
+  confirm_running(now);
   if (!online) {
     return;
   }
 
-  confirm_running(now);
   if (!s_boot_confirmed || s_phase != OTA_IDLE || now < s_next_query) {
     return;
   }
